@@ -41,12 +41,12 @@ def poll_stations_and_check_alerts():
         logger.error(f"Error checking live wind alerts: {e}")
 
 def poll_ice_and_water():
-    """Hourly background refresh and recomputation of water temperature and ice state."""
+    """Periodic (3h) background refresh and recomputation of water temperature and ice state."""
     try:
         res = update_all_ice_spots(fetch_remote=True)
         check_all_ice_events(res.get("summaries", {}))
     except Exception:
-        logger.exception("Error during hourly ice update job")
+        logger.exception("Error during periodic ice update job")
 
 def run_initial_sync():
     logger.info("Running initial background data sync...")
@@ -71,7 +71,7 @@ async def lifespan(app: FastAPI):
     # Add scheduler jobs
     scheduler.add_job(poll_stations_and_check_alerts, 'interval', minutes=STATION_POLL_INTERVAL_MINUTES, id="collector")
     scheduler.add_job(update_all_forecasts, 'interval', minutes=FORECAST_POLL_INTERVAL_MINUTES, id="forecaster")
-    scheduler.add_job(poll_ice_and_water, 'interval', minutes=60, id="ice_monitor")
+    scheduler.add_job(poll_ice_and_water, 'interval', hours=3, id="ice_monitor")
     scheduler.add_job(fetch_water_level_online, CronTrigger(hour="9,14,20", minute=15), id="water_level_poll")
     scheduler.add_job(check_all_evening_forecasts, CronTrigger(hour=20, minute=0), id="evening_alert")
     scheduler.add_job(purge_old_data, CronTrigger(hour=3, minute=0), id="db_purge")

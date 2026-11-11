@@ -754,6 +754,20 @@ def get_ice_inputs(spot_id: str, model: str, start_time: Optional[str] = None) -
         logger.error(f"Error getting ice_inputs for {spot_id}/{model}: {e}")
         return []
 
+def get_ice_inputs_min_time(spot_id: str) -> Optional[str]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT MIN(time) FROM ice_inputs WHERE spot_id = ?",
+                (spot_id,),
+            )
+            row = cursor.fetchone()
+            return str(row[0]) if row and row[0] else None
+    except Exception as e:
+        logger.error(f"Error getting min ice_inputs time for {spot_id}: {e}")
+        return None
+
 def save_ice_report(
     spot_id: str,
     peer_id: int,

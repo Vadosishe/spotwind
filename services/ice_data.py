@@ -4,6 +4,7 @@ builder for water temperature and ice thickness monitoring.
 """
 
 import urllib.request
+import urllib.error
 import json
 import re
 import time
@@ -16,6 +17,7 @@ from config import load_spots, get_spot_by_id, get_msk_now, msk_from_timestamp
 from db import (
     save_ice_inputs,
     get_ice_inputs,
+    get_ice_inputs_min_time,
     get_ice_reports,
     save_ice_state,
     get_ice_state,
@@ -40,6 +42,10 @@ ICE_MODEL_LABELS = {
 }
 
 
+class OpenMeteoRateLimitError(Exception):
+    """Raised when Open-Meteo responds with HTTP 429 Too Many Requests."""
+
+
 def fetch_ice_weather(
     lat: float,
     lon: float,
@@ -59,9 +65,23 @@ def fetch_ice_weather(
     for attempt in range(2):
         try:
             with urllib.request.urlopen(req, timeout=25) as resp:
-                if resp.status == 200:
+                status = getattr(resp, "status", 200)
+                if status == 429:
+                    raise OpenMeteoRateLimitError(f"Open-Meteo HTTP 429 for {lat},{lon}")
+                if status == 200:
                     return json.loads(resp.read().decode("utf-8"))
+        except OpenMeteoRateLimitError:
+            raise
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                raise OpenMeteoRateLimitError(f"Open-Meteo HTTP 429 for {lat},{lon}: {e}") from e
+            if attempt == 0:
+                time.sleep(1.0)
+                continue
+            logger.error(f"Failed to fetch Open-Meteo ice data for {lat},{lon}: {e}")
         except Exception as e:
+            if getattr(e, "code", None) == 429:
+                raise OpenMeteoRateLimitError(f"Open-Meteo HTTP 429 for {lat},{lon}: {e}") from e
             if attempt == 0:
                 time.sleep(1.0)
                 continue
@@ -174,10 +194,22 @@ def parse_ice_weather_response(
     return result
 
 
+def choose_ice_past_days(spot_id: str, now_dt: Optional[datetime.datetime] = None) -> int:
+    """Uses past_days=92 on first/incomplete load, or past_days=2 when >30d history already exists."""
+    min_time = get_ice_inputs_min_time(spot_id)
+    if not min_time:
+        return 92
+    if now_dt is None:
+        now_dt = get_msk_now()
+    cutoff_str = (now_dt - datetime.timedelta(days=30)).strftime("%Y-%m-%dT%H:00")
+    return 2 if min_time <= cutoff_str else 92
+
+
 def refresh_spot_ice_inputs(spot: Dict[str, Any]) -> bool:
-    """Downloads past 92d + forecast 7d inputs for `spot` and stores in `ice_inputs`."""
+    """Downloads incremental (past_days=2) or full season (past_days=92) + forecast_days=7 inputs."""
     spot_id = spot["id"]
-    raw = fetch_ice_weather(spot["latitude"], spot["longitude"], past_days=92, forecast_days=7)
+    past_days = choose_ice_past_days(spot_id)
+    raw = fetch_ice_weather(spot["latitude"], spot["longitude"], past_days=past_days, forecast_days=7)
     if not raw:
         return False
     parsed = parse_ice_weather_response(raw)
@@ -496,7 +528,7 @@ def get_spot_ice_summary(spot_id: str, allow_compute: bool = True) -> Optional[D
         ref_inputs = get_ice_inputs(spot_id, first_m) if first_m else []
         # If reports changed more recently than cached computation, recompute cleanly
         latest_rep_ts = int(reports[0]["reported_at"]) if reports else 0
-        if latest_rep_ts <= max_computed and (now_ts - max_computed) < 7200:
+        if latest_rep_ts <= max_computed and (now_ts - max_computed) < 14400:
             return _assemble_spot_ice_summary(
                 spot=spot,
                 model_results=model_results,
@@ -533,8 +565,11 @@ def get_spot_ice_detail(spot_id: str, allow_fetch: bool = False) -> Optional[Dic
 
     summary = get_spot_ice_summary(spot_id, allow_compute=True)
     if not summary and allow_fetch:
-        if refresh_spot_ice_inputs(spot):
-            summary = recompute_spot_ice(spot)
+        try:
+            if refresh_spot_ice_inputs(spot):
+                summary = recompute_spot_ice(spot)
+        except OpenMeteoRateLimitError as e:
+            logger.warning(f"Open-Meteo HTTP 429 during on-demand ice fetch for {spot_id}: {e}")
 
     if not summary:
         return {
@@ -594,17 +629,19 @@ def get_all_ice_summaries() -> Dict[str, Any]:
 
 def update_all_ice_spots(fetch_remote: bool = True) -> Dict[str, Any]:
     """
-    Hourly job helper: downloads fresh inputs for all ice-enabled spots and recomputes state.
-    Errors on a single spot are logged and never block remaining spots.
+    Periodic (3h) job helper: downloads fresh inputs for ice-enabled spots and recomputes state.
+    Sleeps 1s between spots; stops immediately on HTTP 429 until next scheduled run.
+    Errors on a single spot do not block remaining spots.
     """
-    spots = load_spots()
+    spots = [s for s in load_spots() if s.get("ice", {}).get("enabled")]
     updated = 0
     failed = 0
+    rate_limited = False
     summaries: Dict[str, Dict[str, Any]] = {}
 
-    for s in spots:
-        if not s.get("ice", {}).get("enabled"):
-            continue
+    for idx, s in enumerate(spots):
+        if fetch_remote and idx > 0:
+            time.sleep(1.0)
         sid = s["id"]
         try:
             if fetch_remote:
@@ -613,10 +650,21 @@ def update_all_ice_spots(fetch_remote: bool = True) -> Dict[str, Any]:
             if res:
                 summaries[sid] = res
                 updated += 1
+        except OpenMeteoRateLimitError as e:
+            rate_limited = True
+            failed += 1
+            logger.warning(
+                f"Open-Meteo HTTP 429 rate limit reached on spot {sid}; "
+                f"stopping ice update cycle until next scheduled run: {e}"
+            )
+            break
         except Exception as e:
             failed += 1
             logger.error(f"Error updating ice data for spot {sid}: {e}", exc_info=True)
-        if fetch_remote:
-            time.sleep(0.3)
 
-    return {"updated": updated, "failed": failed, "summaries": summaries}
+    return {
+        "updated": updated,
+        "failed": failed,
+        "rate_limited": rate_limited,
+        "summaries": summaries,
+    }

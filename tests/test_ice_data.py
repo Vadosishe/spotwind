@@ -171,11 +171,12 @@ class TestIceDataPipeline(unittest.TestCase):
         with patch("app.update_all_ice_spots", side_effect=RuntimeError("boom")):
             poll_ice_and_water()
 
-        # Verify lifespan registers ice_monitor job
+        # Verify lifespan registers ice_monitor job with 3h interval
         with patch("app.run_initial_sync"):
             with TestClient(app):
-                job_ids = [j.id for j in scheduler.get_jobs()]
-                self.assertIn("ice_monitor", job_ids)
+                ice_job = scheduler.get_job("ice_monitor")
+                self.assertIsNotNone(ice_job)
+                self.assertEqual(ice_job.trigger.interval, datetime.timedelta(hours=3))
 
 
 class TestIceVkBotAndEvents(unittest.TestCase):
@@ -626,6 +627,116 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         self.assertNotIn("vk.com/id", html)
         self.assertNotIn("rep.peer_id", html)
         self.assertIn("'Райдер'", html)
+
+    def test_i1_open_meteo_load_reduction_and_429_handling(self):
+        """Verifies I1: past_days=92 only without >30d history, past_days=2 incrementally, 1s sleep, stop + warn on 429."""
+        import json
+        import urllib.error
+        from config import get_msk_now
+        from db import save_ice_inputs
+
+        spot = get_spot_by_id("myaksa")
+        now_dt = get_msk_now().replace(minute=0, second=0, microsecond=0)
+
+        def _make_raw(times_list, t_val=-3.0):
+            h = {"time": times_list}
+            n = len(times_list)
+            for mk in ice_data.ICE_MODELS:
+                h[f"temperature_2m_{mk}"] = [t_val] * n
+                h[f"wind_speed_10m_{mk}"] = [3.0] * n
+                h[f"cloud_cover_{mk}"] = [80.0] * n
+                h[f"shortwave_radiation_{mk}"] = [10.0] * n
+                h[f"snowfall_{mk}"] = [0.0] * n
+                h[f"rain_{mk}"] = [0.0] * n
+                h[f"precipitation_{mk}"] = [0.0] * n
+            return {"hourly": h}
+
+        # 1. Empty ice_inputs -> past_days=92, forecast_days=7
+        conn = get_connection()
+        conn.execute("DELETE FROM ice_inputs WHERE spot_id='myaksa'")
+        conn.commit()
+        conn.close()
+
+        recent_times = [(now_dt - datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:00") for h in range(47, -1, -1)]
+        with patch("services.ice_data.fetch_ice_weather", return_value=_make_raw(recent_times, t_val=-2.0)) as mock_fetch:
+            self.assertTrue(ice_data.refresh_spot_ice_inputs(spot))
+            mock_fetch.assert_called_once_with(spot["latitude"], spot["longitude"], past_days=92, forecast_days=7)
+
+        # 2. Only recent data (<30d old) -> still past_days=92
+        with patch("services.ice_data.fetch_ice_weather", return_value=_make_raw(recent_times, t_val=-2.5)) as mock_fetch:
+            self.assertTrue(ice_data.refresh_spot_ice_inputs(spot))
+            mock_fetch.assert_called_once_with(spot["latitude"], spot["longitude"], past_days=92, forecast_days=7)
+
+        # 3. With history older than 30d in ice_inputs -> past_days=2, forecast_days=7 + preserves >30d rows
+        old_time = (now_dt - datetime.timedelta(days=45)).strftime("%Y-%m-%dT%H:00")
+        old_row = {"time": old_time, "t_air": 8.0, "wind": 3.0, "cloud": 50.0, "sw": 40.0, "snowfall_cm": 0.0, "rain_mm": 0.0}
+        for mk in ice_data.ICE_MODELS:
+            save_ice_inputs("myaksa", mk, [old_row])
+
+        update_times = [(now_dt - datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:00") for h in range(24, -1, -1)]
+        with patch("services.ice_data.fetch_ice_weather", return_value=_make_raw(update_times, t_val=-6.5)) as mock_fetch:
+            self.assertTrue(ice_data.refresh_spot_ice_inputs(spot))
+            mock_fetch.assert_called_once_with(spot["latitude"], spot["longitude"], past_days=2, forecast_days=7)
+
+        rows_after = get_ice_inputs("myaksa", "ecmwf_ifs025")
+        self.assertEqual(rows_after[0]["time"], old_time)
+        self.assertEqual(rows_after[-1]["t_air"], -6.5)  # recent hour overwritten cleanly
+
+        # Clean myaksa after sub-test
+        conn = get_connection()
+        conn.execute("DELETE FROM ice_inputs WHERE spot_id='myaksa'")
+        conn.execute("DELETE FROM ice_state WHERE spot_id='myaksa'")
+        conn.commit()
+        conn.close()
+
+        # 4. update_all_ice_spots: 1s sleep between spots, stops on HTTP 429 and logs warning
+        class _OkResp:
+            status = 200
+            def __init__(self, data):
+                self._raw = json.dumps(data).encode("utf-8")
+            def read(self):
+                return self._raw
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        call_urls = []
+        raw_ok = _make_raw(update_times, t_val=-4.0)
+
+        def _urlopen_429_on_second(req, timeout=25):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            call_urls.append(url)
+            if len(call_urls) == 1:
+                return _OkResp(raw_ok)
+            raise urllib.error.HTTPError(url, 429, "Too Many Requests", {}, None)
+
+        mock_spots = [
+            {"id": "tmp_i1_1", "name": "Tmp1", "latitude": 59.1, "longitude": 37.9, "ice": {"enabled": True, "depth_mixed_m": 2.0, "exposure": "closed", "current_risk": False}},
+            {"id": "tmp_i1_2", "name": "Tmp2", "latitude": 59.2, "longitude": 38.0, "ice": {"enabled": True, "depth_mixed_m": 2.0, "exposure": "closed", "current_risk": False}},
+            {"id": "tmp_i1_3", "name": "Tmp3", "latitude": 59.3, "longitude": 38.1, "ice": {"enabled": True, "depth_mixed_m": 2.0, "exposure": "closed", "current_risk": False}},
+        ]
+        try:
+            with patch("services.ice_data.load_spots", return_value=mock_spots), \
+                 patch("services.ice_data.urllib.request.urlopen", side_effect=_urlopen_429_on_second), \
+                 patch("services.ice_data.time.sleep") as mock_sleep, \
+                 self.assertLogs("ice_data", level="WARNING") as cm:
+                res = ice_data.update_all_ice_spots(fetch_remote=True)
+        finally:
+            conn = get_connection()
+            conn.execute("DELETE FROM ice_inputs WHERE spot_id LIKE 'tmp_i1_%'")
+            conn.execute("DELETE FROM ice_state WHERE spot_id LIKE 'tmp_i1_%'")
+            conn.commit()
+            conn.close()
+
+        self.assertTrue(res["rate_limited"])
+        self.assertEqual(res["updated"], 1)
+        self.assertEqual(res["failed"], 1)
+        self.assertEqual(len(call_urls), 2)  # stopped immediately after 429 on 2nd spot without calling 3rd
+        self.assertIn("past_days=92", call_urls[0])
+        self.assertIn("forecast_days=7", call_urls[0])
+        mock_sleep.assert_called_once_with(1.0)
+        self.assertTrue(any("429" in msg for msg in cm.output))
 
 
 if __name__ == "__main__":
