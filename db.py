@@ -317,7 +317,13 @@ def get_station_history(spot_id: str, hours: int = 24) -> List[Dict[str, Any]]:
             WHERE station_id = ? AND timestamp >= ?
             ORDER BY timestamp ASC
         """, (station_id, cutoff_ts))
-        return [dict(r) for r in cursor.fetchall()]
+        rows = []
+        for r in cursor.fetchall():
+            item = dict(r)
+            if item.get("dir_imputed") == 2:
+                item["wind_dir"] = None
+            rows.append(item)
+        return rows
 
 def get_max_station_timestamp(station_id: str) -> int:
     with closing(get_connection()) as conn:

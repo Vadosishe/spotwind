@@ -983,8 +983,15 @@ def handle_message(vk, upload: VkUpload, event):
 
         from services.forecast_service import dir_to_compass
         t_dt = msk_from_timestamp(latest["timestamp"]) if latest else get_msk_now()
-        w_dir = latest.get("wind_dir", 200) if latest and latest.get("wind_dir") is not None else 200
-        compass = dir_to_compass(w_dir)
+        raw_wdir = latest.get("wind_dir") if latest else None
+        dir_imp = latest.get("dir_imputed", 0) if latest else 0
+        if raw_wdir is not None:
+            compass = dir_to_compass(raw_wdir)
+            dir_str = f"{compass} {int(raw_wdir)}°"
+            if dir_imp == 1:
+                dir_str += " (аэропорт)"
+        else:
+            dir_str = "направление неизвестно"
         w_avg = latest["wind_avg"] if latest else 0.0
         w_max = latest["wind_max"] if latest else w_avg
 
@@ -993,7 +1000,7 @@ def handle_message(vk, upload: VkUpload, event):
             day_avg = sum([r["wind_avg"] for r in history]) / len(history)
             msg = (
                 f"📡 Станция 1chip · {target_spot['name']}\n"
-                f"• Текущий замер ({t_dt.strftime('%H:%M')}): {w_avg:.1f} м/с (порывы до {w_max:.1f} м/с), {compass} {int(w_dir)}°\n"
+                f"• Текущий замер ({t_dt.strftime('%H:%M')}): {w_avg:.1f} м/с (порывы до {w_max:.1f} м/с), {dir_str}\n"
                 f"• Пиковый порыв за {req_hours}ч: {peak_gust:.1f} м/с\n"
                 f"• Средний за период: {day_avg:.1f} м/с\n"
                 f"• Замеров в графике: {len(history)} (каждые 5 минут)\n\n"
@@ -1004,7 +1011,7 @@ def handle_message(vk, upload: VkUpload, event):
         else:
             msg = (
                 f"📡 Станция 1chip · {target_spot['name']}\n"
-                f"• Текущий замер ({t_dt.strftime('%H:%M')}): {w_avg:.1f} м/с (порывы до {w_max:.1f} м/с), {compass} {int(w_dir)}°\n"
+                f"• Текущий замер ({t_dt.strftime('%H:%M')}): {w_avg:.1f} м/с (порывы до {w_max:.1f} м/с), {dir_str}\n"
                 f"• График: онлайн со станции 1chip.ru (за 2 часа)\n\n"
                 f"🔮 Прогноз на 48ч: /прогноз {target_spot['name']}"
             )

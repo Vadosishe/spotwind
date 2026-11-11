@@ -874,20 +874,28 @@
           document.getElementById('liveGust').textContent = r.wind_max.toFixed(1);
           document.getElementById('liveMin').textContent = r.wind_min !== null ? r.wind_min.toFixed(1) : '-';
           
+          const arrowEl = document.getElementById('liveArrow');
           if (r.dir_imputed === 1) {
             const deg = Math.round(r.wind_dir || 0);
             document.getElementById('liveDirDeg').textContent = deg;
-            document.getElementById('liveArrow').style.transform = `rotate(${deg + 180}deg)`;
+            if (arrowEl) {
+              arrowEl.classList.remove('hidden');
+              arrowEl.style.transform = `rotate(${deg + 180}deg)`;
+            }
             const val = Math.round(deg / 22.5);
             const compassArr = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"];
             document.getElementById('liveDirCompass').textContent = `${compassArr[val % 16]} (аэропорт)`;
           } else if (r.dir_imputed === 2 || r.wind_dir === null || r.wind_dir === undefined) {
             document.getElementById('liveDirDeg').textContent = '—';
             document.getElementById('liveDirCompass').textContent = 'неизвестно';
+            if (arrowEl) arrowEl.classList.add('hidden');
           } else {
             const deg = Math.round(r.wind_dir || 0);
             document.getElementById('liveDirDeg').textContent = deg;
-            document.getElementById('liveArrow').style.transform = `rotate(${deg + 180}deg)`;
+            if (arrowEl) {
+              arrowEl.classList.remove('hidden');
+              arrowEl.style.transform = `rotate(${deg + 180}deg)`;
+            }
             const val = Math.round(deg / 22.5);
             const compassArr = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"];
             document.getElementById('liveDirCompass').textContent = compassArr[val % 16];
@@ -909,6 +917,8 @@
           const dt = new Date(r.timestamp * 1000);
           document.getElementById('stationTime').textContent = `${dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} МСК`;
         } else {
+          const arrowEl = document.getElementById('liveArrow');
+          if (arrowEl) arrowEl.classList.add('hidden');
           document.getElementById('liveAvg').textContent = '—';
           document.getElementById('liveGust').textContent = '—';
           document.getElementById('liveMin').textContent = '—';

@@ -911,5 +911,34 @@ class TestFixesAndResilience(unittest.TestCase):
             check_live_wind_spike(spot_id)
             self.assertEqual(mock_broadcast.call_count, 1)
 
+    def test_station_history_dir_imputed_none_renders_png(self):
+        """Verifies F2: get_station_history returns wind_dir=None for dir_imputed==2 and chart_generator renders PNG without error."""
+        from db import save_station_readings_batch, get_station_history, get_connection
+        from services.chart_generator import generate_1chip_station_chart
+
+        conn = get_connection()
+        conn.execute("DELETE FROM station_readings WHERE station_id='0340'")
+        conn.commit()
+        conn.close()
+
+        ts = int(time.time()) - 60
+        save_station_readings_batch("0340", [{
+            "timestamp": ts,
+            "wind_min": 4.0,
+            "wind_avg": 6.0,
+            "wind_max": 8.0,
+            "wind_dir": None,
+            "dir_imputed": 2
+        }], spot_id="polyana")
+
+        history = get_station_history("polyana", hours=24)
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["dir_imputed"], 2)
+        self.assertIsNone(history[0]["wind_dir"])
+
+        png_bytes = generate_1chip_station_chart("Поляна", history, hours=14)
+        self.assertTrue(png_bytes.startswith(b"\x89PNG"))
+        self.assertGreater(len(png_bytes), 5000)
+
 if __name__ == "__main__":
     unittest.main()

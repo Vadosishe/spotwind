@@ -76,7 +76,7 @@ def generate_forecast_chart(spot_name: str, forecast_rows: List[Dict[str, Any]],
                 past_dates.append(rdt)
                 past_avgs.append(r["wind_avg"])
                 past_gusts.append(r["wind_max"])
-                past_dirs.append(r["wind_dir"])
+                past_dirs.append(r.get("wind_dir"))
 
     has_fact = len(past_dates) >= 3
     x_min = min(past_dates[0], f_dates[0]) if has_fact else f_dates[0]
@@ -292,7 +292,7 @@ def generate_1chip_station_chart(spot_name: str, readings: List[Dict[str, Any]],
     avgs = [r["wind_avg"] for r in filtered]
     gusts = [r["wind_max"] for r in filtered]
     mins = [r["wind_min"] if r.get("wind_min") is not None else max(0.5, r["wind_avg"] * 0.65) for r in filtered]
-    dirs = [r["wind_dir"] for r in filtered]
+    dirs = [r.get("wind_dir") for r in filtered]
 
     latest_ts = dates[-1]
     latest_avg = avgs[-1]
@@ -306,7 +306,7 @@ def generate_1chip_station_chart(spot_name: str, readings: List[Dict[str, Any]],
     recent_gust = round(max(gusts[-recent_span:]), 1)
 
     from services.forecast_service import dir_to_compass
-    compass = dir_to_compass(latest_dir)
+    compass = dir_to_compass(latest_dir) if latest_dir is not None else ""
 
     fig, ax = plt.subplots(figsize=(13, 6.2), dpi=140, facecolor="#ffffff")
     ax.set_facecolor("#ffffff")
@@ -341,6 +341,8 @@ def generate_1chip_station_chart(spot_name: str, readings: List[Dict[str, Any]],
     step = max(2, len(dates) // 28)
     for i in range(0, len(dates), step):
         d_deg = dirs[i]
+        if d_deg is None:
+            continue
         blow_rad = np.radians(d_deg + 180)
         dx = np.sin(blow_rad) * 0.4
         dy = np.cos(blow_rad) * 0.4
@@ -360,12 +362,16 @@ def generate_1chip_station_chart(spot_name: str, readings: List[Dict[str, Any]],
 
     ax.tick_params(axis="x", labelrotation=90, labelsize=8.5, colors="#4b5563", length=4, color="#9ca3af")
     ax.tick_params(axis="y", labelsize=8.5, colors="#4b5563", length=4, color="#9ca3af")
-    ax.set_xlim(dates[0], dates[-1])
+    if dates[0] != dates[-1]:
+        ax.set_xlim(dates[0], dates[-1])
+    else:
+        ax.set_xlim(dates[0] - datetime.timedelta(minutes=30), dates[0] + datetime.timedelta(minutes=30))
 
     update_str = latest_ts.strftime("%d-%m-%Y [%H:%M МСК]")
+    dir_footer = f"Direction, {int(latest_dir)}° ({compass})" if latest_dir is not None else "Direction, неизвестно"
     plt.figtext(0.5, 0.965, f"http://1chip.ru · {spot_name}   Last update :{update_str}", ha="center", va="top", fontsize=9.5, color="#4b5563")
     plt.figtext(0.5, 0.925, f"min: {recent_min}   average: {recent_avg}   gust: {recent_gust} (m/c)", ha="center", va="top", fontsize=18, fontweight="bold", family="monospace", color="#1f2937")
-    plt.figtext(0.5, 0.015, f"http://1chip.ru · {spot_name}   Last update :{update_str}   Direction, {int(latest_dir)}° ({compass})", ha="center", va="bottom", fontsize=8.5, color="#4b5563")
+    plt.figtext(0.5, 0.015, f"http://1chip.ru · {spot_name}   Last update :{update_str}   {dir_footer}", ha="center", va="bottom", fontsize=8.5, color="#4b5563")
 
     plt.subplots_adjust(top=0.86, bottom=0.12, left=0.04, right=0.98)
 
