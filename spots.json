@@ -1,0 +1,398 @@
+[
+  {
+    "id": "polyana",
+    "name": "Поляна",
+    "description": "Основной спот кайтинга и винга на Рыбинском водохранилище под Череповцом",
+    "region": "Череповецкий район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 59.054555,
+    "longitude": 37.831272,
+    "station_id": "0340",
+    "backup_station_id": "0169",
+    "shore_facing_deg": 215,
+    "optimal_directions": [
+      "S",
+      "SSW",
+      "SW",
+      "WSW",
+      "W",
+      "NW",
+      "SE"
+    ],
+    "region_group": "cherepovets",
+    "is_default": true
+  },
+  {
+    "id": "vichelovo",
+    "name": "Вичелово",
+    "description": "Песчаный пляж Вичелово на северном побережье Рыбинского водохранилища",
+    "region": "Череповецкий район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 59.002,
+    "longitude": 37.963,
+    "station_id": null,
+    "nearby_station_id": "0340",
+    "nearby_station_name": "Поляна",
+    "shore_facing_deg": 205,
+    "optimal_directions": [
+      "S",
+      "SSW",
+      "SW",
+      "SE",
+      "W"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "gorodishhe",
+    "name": "Городище",
+    "description": "Берег села Городище на Рыбинском водохранилище, рядом с Поляной",
+    "region": "Череповецкий район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 59.0575,
+    "longitude": 37.859,
+    "station_id": "0340",
+    "shore_facing_deg": 210,
+    "optimal_directions": [
+      "S",
+      "SSW",
+      "SW",
+      "SE",
+      "W"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "kostyaevka",
+    "name": "Костяевка",
+    "description": "Спот Костяевка на побережье Рыбинского водохранилища (восточнее Поляны)",
+    "region": "Череповецкий район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 59.0405,
+    "longitude": 37.8845,
+    "station_id": null,
+    "nearby_station_id": "0340",
+    "nearby_station_name": "Поляна",
+    "shore_facing_deg": 200,
+    "optimal_directions": [
+      "S",
+      "SSW",
+      "SW",
+      "WSW",
+      "W",
+      "SE"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "myaksa",
+    "name": "Мякса",
+    "description": "Село Мякса, восточный берег Рыбинского водохранилища",
+    "region": "Череповецкий район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 58.876619,
+    "longitude": 38.19912,
+    "station_id": null,
+    "shore_facing_deg": 270,
+    "optimal_directions": [
+      "W",
+      "NW",
+      "SW",
+      "WSW"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "kostinskoe",
+    "name": "Костинское / Рощино",
+    "description": "Спот Рощино / Костинское на побережье Рыбинского водохранилища",
+    "region": "Череповецкий район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 59.0363,
+    "longitude": 37.693,
+    "station_id": null,
+    "nearby_station_id": "0340",
+    "nearby_station_name": "Поляна",
+    "shore_facing_deg": 190,
+    "optimal_directions": [
+      "S",
+      "SSW",
+      "SW",
+      "SE",
+      "W"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "sheksna_city",
+    "name": "Шексна (городской пляж)",
+    "description": "Акватория реки Шексна в черте Череповца (Зашекснинский пляж у Октябрьского моста)",
+    "region": "г. Череповец",
+    "water_body": "река Шексна",
+    "latitude": 59.10655,
+    "longitude": 37.90419,
+    "station_id": null,
+    "nearby_station_id": "0340",
+    "nearby_station_name": "Поляна",
+    "shore_facing_deg": 70,
+    "optimal_directions": [
+      "E",
+      "ENE",
+      "NE",
+      "SE",
+      "S"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "sheksna_reservoir",
+    "name": "Шексна (водохранилище)",
+    "description": "Шекснинское водохранилище в районе пгт Шексна, широкая открытая вода выше шлюза",
+    "region": "Шекснинский район",
+    "water_body": "Шекснинское водохранилище",
+    "latitude": 59.2155,
+    "longitude": 38.525,
+    "station_id": null,
+    "shore_facing_deg": 210,
+    "optimal_directions": [
+      "SW",
+      "S",
+      "W",
+      "NE",
+      "N"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "suda_mouth",
+    "name": "Суда (устье реки)",
+    "description": "Широкий разлив устья реки Суда при впадении в Рыбинское водохранилище",
+    "region": "Череповецкий район",
+    "water_body": "река Суда / Рыбинское вдхр.",
+    "latitude": 59.1205,
+    "longitude": 37.719,
+    "station_id": null,
+    "shore_facing_deg": 160,
+    "optimal_directions": [
+      "S",
+      "SE",
+      "SW",
+      "E"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "airport_cherepovets",
+    "name": "Аэропорт Череповец (Метеостанция)",
+    "description": "Официальная авиационная метеостанция АМСГ (ULWC, Ботово) с калиброванными датчиками",
+    "region": "г. Череповец",
+    "water_body": "Суша / Аэродром",
+    "latitude": 59.281,
+    "longitude": 38.019,
+    "station_id": "ULWC",
+    "shore_facing_deg": null,
+    "optimal_directions": [
+      "N",
+      "S",
+      "W",
+      "E"
+    ],
+    "region_group": "cherepovets",
+    "is_default": false
+  },
+  {
+    "id": "rybinsk",
+    "name": "Рыбинск (Аквилон)",
+    "description": "Южная акватория Рыбинского водохранилища, серф-клуб Аквилон, д. Свингино (онлайн-станция 1chip 0064)",
+    "region": "Рыбинский район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 58.0841,
+    "longitude": 38.6322,
+    "station_id": "0064",
+    "shore_facing_deg": 315,
+    "optimal_directions": [
+      "N",
+      "NNW",
+      "NW",
+      "WNW",
+      "W",
+      "NE"
+    ],
+    "region_group": "yaroslavl",
+    "is_default": false
+  },
+  {
+    "id": "fedorkovo",
+    "name": "Федорково (Рыбинское вдхр)",
+    "description": "Восточный берег Рыбинского моря (Пошехонский район). Идеальный разгон волны под Ю, ЮЗ, З и СЗ ветра",
+    "region": "Пошехонский район",
+    "water_body": "Рыбинское водохранилище",
+    "latitude": 58.53,
+    "longitude": 38.6,
+    "station_id": null,
+    "shore_facing_deg": 270,
+    "optimal_directions": [
+      "W",
+      "WSW",
+      "SW",
+      "SSW",
+      "NW"
+    ],
+    "region_group": "yaroslavl",
+    "is_default": false
+  },
+  {
+    "id": "koprino",
+    "name": "Бухта Коприно (Ярославское взморье)",
+    "description": "Песчаная коса и акватория Волги/Рыбинского вдхр. у курорта Ярославское взморье",
+    "region": "Рыбинский район",
+    "water_body": "Рыбинское водохранилище / Волга",
+    "latitude": 58.0605,
+    "longitude": 38.3558,
+    "station_id": null,
+    "shore_facing_deg": 290,
+    "optimal_directions": [
+      "NW",
+      "W",
+      "SW",
+      "N",
+      "WSW"
+    ],
+    "region_group": "yaroslavl",
+    "is_default": false
+  },
+  {
+    "id": "prusovo",
+    "name": "Прусово (Волга)",
+    "description": "Песчаный пляж на Волге под Ярославлем (Прусовские карьеры / Волга)",
+    "region": "Ярославский район",
+    "water_body": "река Волга",
+    "latitude": 57.5661,
+    "longitude": 40.1186,
+    "station_id": null,
+    "shore_facing_deg": 315,
+    "optimal_directions": [
+      "NW",
+      "N",
+      "SE",
+      "S",
+      "NNW",
+      "SSE"
+    ],
+    "region_group": "yaroslavl",
+    "is_default": false
+  },
+  {
+    "id": "velikoe_yakhrobol",
+    "name": "оз. Великое / Яхробол",
+    "description": "Некрасовские озёра (Великое/Яхробольское), флэт и мелководье для гидрофойла и обучения",
+    "region": "Некрасовский район",
+    "water_body": "оз. Великое",
+    "latitude": 57.7639,
+    "longitude": 40.3378,
+    "station_id": null,
+    "shore_facing_deg": 270,
+    "optimal_directions": [
+      "SW",
+      "W",
+      "NW",
+      "S",
+      "WSW"
+    ],
+    "region_group": "yaroslavl",
+    "is_default": false
+  },
+  {
+    "id": "kubenskoe",
+    "name": "Кубенское озеро (Новое / Пески)",
+    "description": "Пологий песчаный кайт-спот в селе Новое на Кубенском озере (основное место катания без камней)",
+    "region": "Вологодский район",
+    "water_body": "Кубенское озеро",
+    "latitude": 59.6308,
+    "longitude": 39.4523,
+    "station_id": null,
+    "shore_facing_deg": 90,
+    "optimal_directions": [
+      "E",
+      "ENE",
+      "SE",
+      "NE",
+      "SSE"
+    ],
+    "region_group": "lakes",
+    "is_default": false
+  },
+  {
+    "id": "pleshcheevo",
+    "name": "Плещеево озеро (Переславль)",
+    "description": "Легендарный кайт-спот на Плещеевом озере (Синий камень / Серфпоинт), катание под любые ветра",
+    "region": "г. Переславль-Залезский",
+    "water_body": "Плещеево озеро",
+    "latitude": 56.731,
+    "longitude": 38.742,
+    "station_id": null,
+    "shore_facing_deg": 0,
+    "optimal_directions": [
+      "N",
+      "NE",
+      "E",
+      "SE",
+      "S",
+      "SW",
+      "W",
+      "NW"
+    ],
+    "region_group": "lakes",
+    "is_default": false
+  },
+  {
+    "id": "beloe",
+    "name": "Белое озеро (Белозерск)",
+    "description": "Городской песчаный пляж на Белом озере в Белозерске с волнорезом",
+    "region": "Белозерский район",
+    "water_body": "Белое озеро",
+    "latitude": 60.0369,
+    "longitude": 37.7747,
+    "station_id": null,
+    "shore_facing_deg": 0,
+    "optimal_directions": [
+      "N",
+      "NE",
+      "NW",
+      "W",
+      "SW",
+      "S",
+      "SE",
+      "E"
+    ],
+    "region_group": "lakes",
+    "is_default": false
+  },
+  {
+    "id": "vytegra",
+    "name": "Онежское озеро (Андома)",
+    "description": "Юго-восточный берег Онежского озера, песчаный пляж у Андомской горы",
+    "region": "Вытегорский район",
+    "water_body": "Онежское озеро",
+    "latitude": 61.2825,
+    "longitude": 36.3656,
+    "station_id": null,
+    "shore_facing_deg": 300,
+    "optimal_directions": [
+      "NW",
+      "W",
+      "N",
+      "SW"
+    ],
+    "region_group": "lakes",
+    "is_default": false
+  }
+]

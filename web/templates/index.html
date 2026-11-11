@@ -1,0 +1,1672 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SpotChecker · Мониторинг и прогноз ветра (Рыбинка)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/hammerjs@2.0.8/hammer.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-zoom@2.0.1/dist/chartjs-plugin-zoom.min.js"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <!-- Leaflet Map for Radar -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+  <style>
+    #forecastChart { cursor: grab; touch-action: none; }
+    #forecastChart:active { cursor: grabbing; }
+    .direction-arrow { display: inline-block; transition: transform 0.4s ease; }
+    .leaflet-popup-content-wrapper { background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 0.75rem; }
+    .leaflet-popup-tip { background: #0f172a; }
+    .leaflet-control-layers { background: rgba(15, 23, 42, 0.92) !important; color: #f1f5f9 !important; border: 1px solid #334155 !important; border-radius: 0.5rem !important; font-size: 12px !important; }
+    .leaflet-control-layers-toggle { filter: invert(0.8); }
+
+    /* Custom HTML Spot Pin on Leaflet Map */
+    .custom-spot-pin-wrapper { background: transparent !important; border: none !important; }
+    .spot-map-pin {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 9999px;
+      background: rgba(15, 23, 42, 0.95);
+      border: 1.5px solid #38bdf8;
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 700;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.75);
+      cursor: pointer;
+      white-space: nowrap;
+      transform: translate(-50%, -50%);
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+    .spot-map-pin:hover {
+      transform: translate(-50%, -50%) scale(1.12);
+      border-color: #0ea5e9;
+      background: #0284c7;
+      box-shadow: 0 0 15px rgba(56, 189, 248, 0.9);
+      z-index: 1000 !important;
+    }
+    .spot-map-pin.active-spot {
+      background: #0284c7;
+      border-color: #7dd3fc;
+      box-shadow: 0 0 16px rgba(56, 189, 248, 0.9);
+    }
+    .spot-map-pin .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #38bdf8;
+    }
+    .spot-map-pin.has-sensor .dot {
+      background: #10b981;
+      box-shadow: 0 0 6px #10b981;
+    }
+    .spot-map-pin .tag {
+      font-size: 9px;
+      padding: 0 4px;
+      border-radius: 3px;
+      background: rgba(16, 185, 129, 0.25);
+      color: #34d399;
+      font-weight: 600;
+    }
+    /* Hide scrollbar for tabs */
+    .scrollbar-none::-webkit-scrollbar { display: none; }
+    .scrollbar-none { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+
+  <!-- Header -->
+  <header class="border-b border-slate-800/80 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
+    <div class="max-w-6xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-2">
+      <div class="flex items-center space-x-2 shrink-0 cursor-pointer" onclick="switchTab('forecast'); window.scrollTo({ top: 0, behavior: 'smooth' });">
+        <span class="text-xl text-sky-400"><i class="fa-solid fa-wind"></i></span>
+        <span class="font-extrabold text-base sm:text-lg tracking-tight text-white">Spot<span class="text-sky-400">Checker</span></span>
+        <span class="text-[11px] text-slate-400 hidden md:inline border-l border-slate-700 pl-2 ml-1">Рыбинка · Волга · Озёра</span>
+      </div>
+
+      <div class="flex items-center space-x-1.5 sm:space-x-2 min-w-0">
+        <button onclick="openGearModal()" class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 flex items-center gap-1.5 transition shrink-0" title="Калькулятор снаряги райдера">
+          <i class="fa-solid fa-parachute-box text-amber-400"></i>
+          <span class="hidden sm:inline">Снаряга</span>
+        </button>
+        <a href="/help" class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-slate-700 text-slate-300 hover:text-white text-xs font-semibold border border-slate-700 flex items-center gap-1.5 transition shrink-0" title="Справка райдера и описание сервиса">
+          <i class="fa-solid fa-book-open text-sky-400"></i>
+          <span class="hidden sm:inline">Справка</span>
+        </a>
+        <button onclick="openSubModal()" class="px-2 sm:px-2.5 py-1.5 rounded-lg bg-slate-800/90 hover:bg-amber-500/20 text-amber-400 hover:text-amber-300 text-xs font-semibold border border-amber-500/40 flex items-center gap-1.5 transition shrink-0 shadow-sm" title="Оповещения о ветре в VK">
+          <i class="fa-solid fa-bell"></i>
+          <span class="hidden md:inline">Алерты</span>
+        </button>
+        <label class="flex items-center gap-1.5 text-xs text-slate-300 bg-slate-800/90 hover:bg-slate-700/80 px-2 py-1.5 rounded-lg border border-slate-700 cursor-pointer transition select-none shrink-0" title="Фильтр: показывать только споты с физическим датчиком 1chip на воде">
+          <input type="checkbox" id="only1chipFilter" class="w-3.5 h-3.5 rounded border-slate-600 bg-slate-900 text-sky-500 focus:ring-0 cursor-pointer">
+          <span class="hidden sm:inline text-[11px] font-medium">Только 1chip</span>
+          <span class="sm:hidden text-xs">📡</span>
+        </label>
+        <select id="spotSelect" class="bg-slate-800 border border-slate-700 text-xs sm:text-sm font-semibold rounded-lg px-2 sm:px-2.5 py-1.5 text-slate-100 focus:ring-1 focus:ring-sky-500 focus:outline-none cursor-pointer max-w-[145px] sm:max-w-xs truncate">
+        </select>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-6xl mx-auto px-4 py-5 space-y-5">
+
+    <!-- Executive Verdict / Сводка по Череповцу -->
+    <div id="executiveVerdictCard" class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-lg relative overflow-hidden">
+      <!-- Top row: Status, Window, Confidence -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+        <div class="flex items-center space-x-3">
+          <span id="execStatusDot" class="w-3.5 h-3.5 rounded-full bg-amber-500 animate-pulse"></span>
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 id="execStatusTitle" class="text-base sm:text-lg font-black tracking-wide text-white uppercase">Загрузка сводки...</h2>
+              <span id="execStatusBadge" class="text-[11px] font-semibold px-2 py-0.5 rounded border bg-slate-800 text-slate-300">Череповец & Рыбинка</span>
+            </div>
+            <p id="execVerdictText" class="text-xs sm:text-sm text-slate-300 mt-0.5"></p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 sm:text-right shrink-0 flex-wrap">
+          <div id="waterLevelBadge" onclick="showWaterLevelDetails()" class="bg-slate-950/70 border border-slate-800 px-3 py-1.5 rounded-lg text-left sm:text-right cursor-pointer hover:border-cyan-500/50 transition-colors shadow-sm" title="Уровень Рыбинского водохранилища (нажмите для подробностей)">
+            <div class="text-[10px] text-slate-500 uppercase font-semibold flex items-center gap-1 justify-start sm:justify-end">
+              <i class="fa-solid fa-water text-cyan-400"></i> Уровень вдхр
+            </div>
+            <div id="execWaterLevel" class="text-sm font-bold text-cyan-300">100.40 м</div>
+            <div id="execWaterDelta" class="text-[10px] text-slate-400 font-medium">🔻 -5 см/сут</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 px-3 py-1.5 rounded-lg text-left sm:text-right">
+            <div class="text-[10px] text-slate-500 uppercase font-semibold">Лучшее окно</div>
+            <div id="execBestWindow" class="text-sm font-bold text-sky-400">-</div>
+          </div>
+          <div class="bg-slate-950/70 border border-slate-800 px-3 py-1.5 rounded-lg text-left sm:text-right">
+            <div class="text-[10px] text-slate-500 uppercase font-semibold">Пик ветра</div>
+            <div id="execPeakSpeed" class="text-sm font-bold text-emerald-400">-</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Highlights Grid -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3.5 text-xs">
+        <!-- Recommended Spots (Enlarged & High-contrast) -->
+        <div class="bg-gradient-to-br from-emerald-950/40 via-slate-950/60 to-slate-950/80 p-3.5 rounded-xl border border-emerald-700/50 shadow-md">
+          <div class="text-xs sm:text-sm font-black text-emerald-400 flex items-center gap-2 mb-2">
+            <i class="fa-solid fa-trophy text-amber-400 text-sm"></i>
+            <span class="tracking-wide uppercase">Куда ехать кататься:</span>
+          </div>
+          <div id="execTopSpots" class="space-y-1.5 text-slate-200">
+            Загрузка спотов...
+          </div>
+        </div>
+
+        <!-- Dangerous / Offshore Spots -->
+        <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800/60 flex flex-col justify-between">
+          <div>
+            <div class="text-xs font-bold text-rose-400 flex items-center gap-1.5 mb-2">
+              <i class="fa-solid fa-ban text-xs"></i> <span>Не подходят сегодня:</span>
+            </div>
+            <div id="execAvoidSpots" class="space-y-1.5 text-slate-400">
+              -
+            </div>
+          </div>
+        </div>
+
+        <!-- Gear & Water acceleration -->
+        <div class="bg-slate-950/50 p-3.5 rounded-xl border border-slate-800/60 flex flex-col justify-between">
+          <div>
+            <div class="text-xs font-bold text-amber-300 flex items-center gap-1.5 mb-2">
+              <i class="fa-solid fa-parachute-box text-xs"></i> <span>Снаряга дня (80 кг):</span>
+            </div>
+            <div id="execGear" class="text-slate-300 space-y-1 text-xs">
+              -
+            </div>
+          </div>
+          <div id="execWaterAcc" class="mt-2.5 text-xs text-sky-300/90 border-t border-slate-800/60 pt-2 font-medium">
+            -
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top Grid: Clean Hero Live Card & Forecast Pill -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+      <!-- Live Station Card -->
+      <div class="md:col-span-2 bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm">
+        <div class="flex items-center justify-between border-b border-slate-800/70 pb-3 mb-4">
+          <div class="flex items-center space-x-2">
+            <span id="liveDot" class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            <span id="liveCardTitle" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Датчик 1chip · Сейчас</span>
+          </div>
+          <div class="flex items-center space-x-2">
+            <span id="shoreSafetyBadge" class="text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300">
+              -
+            </span>
+            <span id="stationTime" class="text-xs text-slate-500">-</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 text-center">
+          <!-- Avg Wind -->
+          <div class="bg-slate-950/60 p-3.5 rounded-lg border border-slate-800/60">
+            <div class="text-[11px] font-medium text-slate-400 uppercase">Ветер</div>
+            <div class="text-4xl font-extrabold text-sky-400 my-0.5" id="liveAvg">-</div>
+            <div class="text-[11px] text-slate-500">м/с</div>
+          </div>
+
+          <!-- Gusts -->
+          <div class="bg-slate-950/60 p-3.5 rounded-lg border border-slate-800/60">
+            <div class="text-[11px] font-medium text-slate-400 uppercase">Порывы</div>
+            <div class="text-3xl font-bold text-rose-400 my-1" id="liveGust">-</div>
+            <div class="text-[11px] text-slate-500">мин: <span id="liveMin">-</span></div>
+          </div>
+
+          <!-- Direction -->
+          <div class="bg-slate-950/60 p-3.5 rounded-lg border border-slate-800/60">
+            <div class="text-[11px] font-medium text-slate-400 uppercase">Направление</div>
+            <div class="text-xl font-bold text-amber-300 my-1 flex items-center justify-center gap-1.5">
+              <span id="liveArrow" class="direction-arrow text-2xl">↓</span>
+              <span id="liveDirCompass">-</span>
+            </div>
+            <div class="text-[11px] text-slate-500"><span id="liveDirDeg">-</span>°</div>
+          </div>
+
+          <!-- Temp & Chill -->
+          <div class="bg-slate-950/60 p-3.5 rounded-lg border border-slate-800/60">
+            <div class="text-[11px] font-medium text-slate-400 uppercase">Температура</div>
+            <div class="text-3xl font-bold text-slate-200 my-1" id="liveTemp">-</div>
+            <div class="text-[11px] text-slate-500"><span id="liveChill">-</span> на ветру</div>
+          </div>
+        </div>
+
+        <!-- Warning banner (only shown on offshore/danger) -->
+        <div id="shoreAlertBanner" class="mt-3 text-xs rounded-lg p-2.5 bg-rose-950/40 border border-rose-800 text-rose-300 hidden items-center gap-2">
+          <i class="fa-solid fa-triangle-exclamation"></i>
+          <span id="shoreAlertText"></span>
+        </div>
+      </div>
+
+      <!-- Quick Summary Card -->
+      <div class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <div class="flex items-center justify-between border-b border-slate-800/70 pb-3 mb-3">
+            <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Прогноз на день</span>
+            <span id="consensusBadge" class="text-xs px-2 py-0.5 rounded font-medium bg-emerald-950 text-emerald-400 border border-emerald-800/60">
+              -
+            </span>
+          </div>
+
+          <div class="space-y-2.5 text-xs text-slate-300">
+            <div class="flex justify-between">
+              <span class="text-slate-500">Ближайшие часы:</span>
+              <span class="font-semibold text-white" id="nextHoursSpeed">-</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Порывы до:</span>
+              <span class="font-semibold text-rose-400" id="nextHoursGust">-</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Размер снаряги (80 кг):</span>
+              <span class="font-medium text-amber-300" id="quickGearSize">-</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="mt-4 pt-3 border-t border-slate-800/60">
+          <a id="btnChartPng" href="#" target="_blank" class="w-full text-center py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-medium text-xs transition flex items-center justify-center gap-2">
+            <i class="fa-solid fa-image"></i> Скачать график в PNG
+          </a>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Clean Tabs Navigation (Scrollable on mobile) -->
+    <div class="border-b border-slate-800 flex items-center gap-2 sm:gap-6 overflow-x-auto whitespace-nowrap scrollbar-none pb-px text-xs sm:text-sm font-medium">
+      <button onclick="switchTab('forecast')" id="tabBtnForecast" class="pb-2.5 px-1 border-b-2 border-sky-500 text-sky-400 shrink-0 font-semibold flex items-center gap-1.5">
+        <i class="fa-solid fa-chart-line text-sky-400"></i> График ветра
+      </button>
+      <button onclick="switchTab('radar')" id="tabBtnRadar" class="pb-2.5 px-1 border-b-2 border-transparent text-slate-400 hover:text-slate-200 shrink-0 flex items-center gap-1.5 font-semibold">
+        <i class="fa-solid fa-map-location-dot text-sky-400"></i> Карта спотов
+      </button>
+      <button onclick="switchTab('accuracy')" id="tabBtnAccuracy" class="pb-2.5 px-1 border-b-2 border-transparent text-slate-400 hover:text-slate-200 shrink-0 font-semibold flex items-center gap-1.5">
+        <i class="fa-solid fa-bullseye text-amber-400"></i> Сравнение точности моделей
+      </button>
+    </div>
+
+    <!-- Tab 1: Forecast Chart with 1chip Overlay -->
+    <div id="tabForecast" class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 shadow-sm space-y-4">
+      
+      <!-- Controls & Legend -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-slate-400 gap-3 border-b border-slate-800/80 pb-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <span class="flex items-center gap-1.5" id="legend1chip"><span class="w-3 h-1 bg-cyan-400 rounded"></span>1chip датчик</span>
+          <span class="flex items-center gap-1.5" id="legend1chipGust"><span class="w-3 h-0.5 bg-orange-400 border-dashed border-t border-orange-400"></span>1chip порывы</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-1 bg-emerald-500 rounded"></span>Консенсус</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-0.5 bg-rose-500 border-dashed border-t border-rose-500"></span>Порывы</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-red-400"></span>🔴 Красный Windy (ECMWF)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-blue-400"></span>🔵 Синий Windy (GFS)</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400"></span>ICON</span>
+          <span class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-purple-400"></span>🤖 AIFS (ИИ)</span>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px]">
+            <button id="btnFilterMain" onclick="toggleChartModels(false)" class="px-2.5 py-1 rounded font-medium text-slate-300 hover:text-white transition">Главное</button>
+            <button id="btnFilterAll" onclick="toggleChartModels(true)" class="px-2.5 py-1 rounded font-bold bg-sky-600 text-white transition shadow">Все модели</button>
+          </div>
+          <button onclick="resetChartZoom()" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-semibold border border-slate-700 flex items-center gap-1 transition" title="Сбросить масштаб графика">
+            <i class="fa-solid fa-arrows-rotate text-sky-400"></i> Сброс зума
+          </button>
+        </div>
+      </div>
+
+      <div class="text-[11px] text-slate-500 flex items-center justify-between flex-wrap gap-2">
+        <div id="forecastSubtitle">
+          Ретроспектива (факт 1chip + прогноз моделей за сутки) и прогноз на 48 часов
+        </div>
+        <div class="text-slate-500 flex items-center gap-1">
+          <i class="fa-solid fa-arrows-left-right text-sky-400 text-[10px]"></i> Зум колесиком/щипком, перетаскивание мышью
+        </div>
+      </div>
+
+      <div class="h-[400px] sm:h-[440px] w-full relative">
+        <canvas id="forecastChart"></canvas>
+      </div>
+
+      <!-- Spot Comparison Matrix Card right under forecast -->
+      <div id="spotComparisonCard" class="mt-6 pt-5 border-t border-slate-800/80 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+              <i class="fa-solid fa-water text-sky-400"></i> Топ-5 водных спотов для катания
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Сравнение всех спотов на воде по силе ветра и безопасности направления к берегу
+            </p>
+          </div>
+          <div id="compLastUpdate" class="text-[11px] text-slate-500 shrink-0"></div>
+        </div>
+
+        <div id="compTopSpotBanner" class="p-3.5 rounded-xl bg-gradient-to-r from-sky-950/60 to-emerald-950/50 border border-sky-600/40 text-xs flex items-center justify-between gap-3 shadow">
+          <div class="flex items-center gap-2.5">
+            <span class="text-2xl">🏆</span>
+            <div>
+              <div class="text-xs text-sky-300 font-semibold uppercase tracking-wide">Лучшие условия сейчас:</div>
+              <div class="text-sm sm:text-base font-extrabold text-white" id="compTopSpotName">Загрузка...</div>
+              <div class="text-slate-300 text-xs mt-0.5" id="compTopSpotShore"></div>
+            </div>
+          </div>
+          <div class="text-right shrink-0">
+            <div class="text-base sm:text-lg font-black text-emerald-400" id="compTopSpotSpeed">-- м/с</div>
+            <div class="text-[11px] text-slate-400" id="compTopSpotDir">--</div>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left text-xs text-slate-300">
+            <thead class="bg-slate-950/80 text-[11px] text-slate-400 uppercase tracking-wider border-b border-slate-800">
+              <tr>
+                <th class="py-2.5 px-3">Спот</th>
+                <th class="py-2.5 px-3">Ветер (порывы)</th>
+                <th class="py-2.5 px-3">К берегу</th>
+                <th class="py-2.5 px-3">Вердикт</th>
+              </tr>
+            </thead>
+            <tbody id="spotComparisonBody" class="divide-y divide-slate-800/60 bg-slate-900/50">
+              <tr><td colspan="4" class="py-4 text-center text-slate-500">Загрузка спотов...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Tab 2: Spot Map & Live Doppler Radar -->
+    <div id="tabRadar" class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 shadow-sm space-y-4 hidden">
+      <!-- Mode Switcher & Header -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+        <div>
+          <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-map-location-dot text-sky-400"></i> Карта спотов и Радар осадков
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Точное расположение всех 19 спотов на воде и доплеровский радар ДМРЛ
+          </p>
+        </div>
+
+        <!-- Mode Toggle Tabs: Spots map first (default), then Meteoinfo DMRL radar -->
+        <div class="flex items-center gap-1.5 bg-slate-950 p-1 rounded-lg border border-slate-800 shrink-0">
+          <button id="btnRadarModeSpots" onclick="setRadarMode('spots')" class="px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 bg-sky-600 text-white shadow">
+            <i class="fa-solid fa-map-location-dot"></i> 🛰 Карта спотов
+          </button>
+          <button id="btnRadarModeMeteoinfo" onclick="setRadarMode('meteoinfo')" class="px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center gap-1.5 text-slate-400 hover:text-slate-200">
+            <i class="fa-solid fa-satellite-dish"></i> 📡 Радар ДМРЛ (Meteoinfo)
+          </button>
+        </div>
+      </div>
+
+      <!-- VIEW 1 (Default): Interactive Satellite Spot Map (Leaflet) -->
+      <div id="radarSpotsMapContainer" class="space-y-3">
+        <!-- Quick Spot Pills Selector -->
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-semibold text-slate-400 flex items-center gap-1.5">
+            <i class="fa-solid fa-crosshairs text-sky-400"></i> Быстрый выбор спота на карте:
+          </div>
+          <div id="spotPillsContainer" class="flex items-center gap-1.5 overflow-x-auto pb-1.5 scrollbar-thin">
+            <!-- Populated dynamically by JS -->
+          </div>
+        </div>
+
+        <!-- Map Container -->
+        <div class="relative w-full rounded-xl overflow-hidden border border-slate-800 bg-slate-950">
+          <div id="radarMap" class="w-full h-[520px] sm:h-[580px] z-0"></div>
+        </div>
+      </div>
+
+      <!-- VIEW 2: Official Meteoinfo DMRL Nowcasting (Primary Rosgidromet Source) -->
+      <div id="radarMeteoinfoContainer" class="space-y-3 hidden">
+        <div class="p-3 rounded-xl bg-slate-950/90 border border-cyan-800/60 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div class="flex items-start sm:items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0 mt-0.5 sm:mt-0"></span>
+            <div class="text-slate-300 leading-snug">
+              <strong class="text-white">Сеть доплеровских метеорадаров ДМРЛ (Вологда, Кострома, Тверь)</strong> · Обновление каждые 10 мин.
+              <span class="text-cyan-300">Наукастинг на 2 часа вперед!</span>
+            </div>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <a href="https://meteoinfo.ru/nowcasting" target="_blank" rel="noopener" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 text-[11px] font-semibold flex items-center gap-1 border border-slate-700 transition">
+              <i class="fa-solid fa-arrow-up-right-from-square"></i> На весь экран
+            </a>
+          </div>
+        </div>
+
+        <!-- Meteoinfo Iframe (Cropped to map & animation controls) -->
+        <div class="relative w-full rounded-xl overflow-hidden border border-slate-800 bg-white h-[580px] sm:h-[640px] shadow-inner">
+          <iframe id="meteoinfoIframe" src="https://meteoinfo.ru/nowcasting" class="absolute -top-[235px] left-0 w-full h-[880px] sm:h-[940px] border-0" allow="fullscreen" loading="lazy"></iframe>
+        </div>
+
+        <!-- How to read Meteoinfo guide banner -->
+        <div class="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs space-y-2">
+          <div class="font-bold text-white flex items-center gap-1.5">
+            <i class="fa-solid fa-circle-question text-sky-400"></i> Как пользоваться радаром Гидрометцентра (meteoinfo):
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-300 text-[11px]">
+            <div class="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800/80">
+              <strong class="text-sky-300">▶ Кнопка Play и шкала времени вверху:</strong> нажмите Play для запуска анимации движения дождевых фронтов за 2 часа и прогноза-экстраполяции на 2 часа вперед. Вы сразу увидите, накроет ли спот или фронт пройдет мимо.
+            </div>
+            <div class="bg-slate-900/80 p-2.5 rounded-lg border border-slate-800/80">
+              <strong class="text-sky-300">🎨 Цвета отражаемости (dBZ):</strong> 
+              <span class="text-emerald-400 font-medium">Зеленый</span> = морось/дождь; 
+              <span class="text-amber-400 font-medium">Желтый/Оранжевый</span> = сильный ливень; 
+              <span class="text-rose-400 font-bold">Красный/Сиреневый (>45 dBZ)</span> = грозовой ШКВАЛ и град (срочно на берег!).
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- Tab 3: Model Accuracy Evaluation -->
+    <div id="tabAccuracy" class="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm space-y-4 hidden">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+        <div>
+          <h3 class="text-sm sm:text-base font-bold text-white flex items-center gap-2">
+            <i class="fa-solid fa-bullseye text-amber-400"></i> Сравнение точности метеомоделей
+          </h3>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Математическое сравнение прогнозов (ECMWF IFS, AIFS, ICON, GFS) с физическим анемометром 1chip на воде за последние 3 дня
+          </p>
+        </div>
+      </div>
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="min-w-full text-xs text-left">
+          <thead class="bg-slate-950 text-slate-400 uppercase text-[11px] border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">Модель</th>
+              <th class="py-2.5 px-3">Замеров</th>
+              <th class="py-2.5 px-3">Ошибка (MAE)</th>
+              <th class="py-2.5 px-3">Тенденция</th>
+              <th class="py-2.5 px-3">Рейтинг</th>
+            </tr>
+          </thead>
+          <tbody id="accuracyTableBody" class="divide-y divide-slate-800/60 font-medium bg-slate-950/40">
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <!-- Modal: Wind Alerts Subscription -->
+    <div id="subModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm hidden" onclick="if(event.target===this) closeSubModal()">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 sm:p-6 shadow-2xl space-y-5 relative">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div class="flex items-center gap-2">
+            <i class="fa-solid fa-bell text-amber-400 text-lg"></i>
+            <h3 class="text-base sm:text-lg font-bold text-white">Оповещения о ветре в VK</h3>
+          </div>
+          <button onclick="closeSubModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <div class="space-y-4 text-xs sm:text-sm">
+          <p class="text-slate-300 leading-relaxed">
+            Подпишитесь на мгновенные сигналы в чат-боте ВКонтакте. Бот пришлёт сообщение в ЛС, когда датчик на воде зафиксирует раздув или вечерний прогноз покажет хорошую каталку!
+          </p>
+
+          <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-2.5">
+            <div class="flex justify-between items-center text-xs">
+              <span class="text-slate-400">Текущий спот:</span>
+              <span id="subModalSpotName" class="font-bold text-sky-400">Поляна</span>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-300 mb-1.5">Минимальный порог ветра:</label>
+              <div class="grid grid-cols-3 gap-2">
+                <button type="button" onclick="setSubSpeed(5.0)" class="sub-speed-btn py-1.5 rounded-lg border text-xs font-semibold transition border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700" data-speed="5.0">
+                  5.0 м/с <span class="block text-[10px] text-slate-400 font-normal">Фойл</span>
+                </button>
+                <button type="button" onclick="setSubSpeed(6.8)" class="sub-speed-btn py-1.5 rounded-lg border text-xs font-semibold transition border-sky-500 bg-sky-500/20 text-sky-300" data-speed="6.8">
+                  6.8 м/с <span class="block text-[10px] text-slate-400 font-normal">Кайт</span>
+                </button>
+                <button type="button" onclick="setSubSpeed(8.5)" class="sub-speed-btn py-1.5 rounded-lg border text-xs font-semibold transition border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700" data-speed="8.5">
+                  8.5 м/с <span class="block text-[10px] text-slate-400 font-normal">Ветродуй</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <a id="btnVkSubLink" href="https://vk.me/club241288987?ref=sub_polyana_6.8" target="_blank" class="w-full py-2.5 px-4 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition shadow-lg shadow-sky-900/30">
+            <i class="fa-brands fa-vk text-base"></i> Подписаться в VK (откроется диалог)
+          </a>
+
+          <div class="text-[11px] text-slate-400 text-center">
+            💡 Либо напишите в сообщения группы <a href="https://vk.me/club241288987" target="_blank" class="text-sky-400 hover:underline">vk.me/club241288987</a> команду <span class="font-mono text-slate-300 bg-slate-800 px-1 py-0.5 rounded">/подписка</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Gear Calculator -->
+    <div id="gearModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm hidden" onclick="if(event.target===this) closeGearModal()">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl space-y-5 relative">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div class="flex items-center gap-2">
+            <i class="fa-solid fa-parachute-box text-amber-400 text-lg"></i>
+            <h3 class="text-base sm:text-lg font-bold text-white">Калькулятор снаряги райдера</h3>
+          </div>
+          <button onclick="closeGearModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white flex items-center justify-center transition cursor-pointer">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+
+        <!-- Controls -->
+        <div class="space-y-4 text-xs sm:text-sm">
+          <div>
+            <div class="flex justify-between font-semibold mb-1">
+              <span class="text-slate-300">Вес райдера в экипировке:</span>
+              <span class="text-sky-400 font-bold"><span id="calcWeightLabel">80</span> кг</span>
+            </div>
+            <input id="calcWeight" type="range" min="45" max="120" value="80" step="1" class="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-sky-500">
+          </div>
+
+          <div>
+            <div class="flex justify-between font-semibold mb-1">
+              <span class="text-slate-300">Скорость ветра:</span>
+              <span class="text-emerald-400 font-bold"><span id="calcWindLabel">8.0</span> м/с</span>
+            </div>
+            <input id="calcWind" type="range" min="3" max="22" value="8" step="0.5" class="w-full h-2 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-emerald-500">
+          </div>
+
+          <button onclick="useCurrentWindForCalc()" class="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white text-xs font-semibold flex items-center justify-center gap-2 transition cursor-pointer">
+            <i class="fa-solid fa-gauge-high text-sky-400"></i> Взять текущий ветер со спота
+          </button>
+        </div>
+
+        <!-- Results Grid -->
+        <div class="grid grid-cols-2 gap-3 pt-2">
+          <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-1">
+            <div class="text-[11px] text-slate-400 uppercase font-semibold">🏄 Вингфойл</div>
+            <div class="text-lg sm:text-xl font-black text-amber-300" id="calcWingSize">-</div>
+            <div class="text-[10px] text-slate-500">Фойл: <span id="calcFoilSize" class="text-slate-300">-</span></div>
+          </div>
+
+          <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-1">
+            <div class="text-[11px] text-slate-400 uppercase font-semibold">🪁 Кайт твинтип</div>
+            <div class="text-lg sm:text-xl font-black text-sky-400" id="calcKiteSize">-</div>
+            <div class="text-[10px] text-slate-500">Твинтип / серфборд</div>
+          </div>
+
+          <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-1">
+            <div class="text-[11px] text-slate-400 uppercase font-semibold">🪁 Кайтфойл</div>
+            <div class="text-lg sm:text-xl font-black text-purple-400" id="calcKiteFoilSize">-</div>
+            <div class="text-[10px] text-slate-500">Гидрофойл кайт</div>
+          </div>
+
+          <div class="bg-slate-950/70 p-3 rounded-xl border border-slate-800 space-y-1">
+            <div class="text-[11px] text-slate-400 uppercase font-semibold">⛵ Виндсерфинг</div>
+            <div class="text-lg sm:text-xl font-black text-emerald-400" id="calcSailSize">-</div>
+            <div class="text-[10px] text-slate-500">Парус (м²)</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    let currentSpotId = 'polyana';
+    let currentLiveWind = 8.0;
+    let forecastChartInstance = null;
+    let historyChartInstance = null;
+    let showAllModels = true;
+
+    let waterLevelCache = null;
+
+    async function init() {
+      await loadExecutiveSummary();
+      await loadWaterLevel();
+      await loadSpots();
+      await loadSpotData(currentSpotId);
+      await loadSpotComparison();
+      setupCalcListeners();
+      updateGearCalc();
+
+      if (window.location.hash) {
+        const hashTab = window.location.hash.replace('#', '');
+        if (['forecast', 'radar', 'history', 'calculator', 'accuracy', 'guide'].includes(hashTab)) {
+          switchTab(hashTab);
+        }
+      }
+    }
+
+    async function loadWaterLevel() {
+      try {
+        const resp = await fetch('/api/water-level');
+        const data = await resp.json();
+        if (!data || data.error) return;
+        waterLevelCache = data;
+
+        const lvlEl = document.getElementById('execWaterLevel');
+        const deltaEl = document.getElementById('execWaterDelta');
+        const badge = document.getElementById('waterLevelBadge');
+
+        if (lvlEl && data.level_m !== undefined) {
+          lvlEl.textContent = `${Number(data.level_m).toFixed(2)} м`;
+        }
+        if (deltaEl) {
+          const d24 = data.delta_24h_cm;
+          const sign = d24 > 0 ? '+' : '';
+          const icon = data.trend_icon || (d24 < 0 ? '🔻' : (d24 > 0 ? '🔺' : '⏸'));
+          deltaEl.textContent = (d24 !== null && d24 !== undefined) ? `${icon} ${sign}${d24} см/сут` : '—';
+        }
+        if (badge) {
+          const d7 = (data.delta_7d_cm !== null && data.delta_7d_cm !== undefined) ? `${data.delta_7d_cm > 0 ? '+' : ''}${data.delta_7d_cm} см` : '—';
+          const d30 = (data.delta_30d_cm !== null && data.delta_30d_cm !== undefined) ? `${data.delta_30d_cm > 0 ? '+' : ''}${data.delta_30d_cm} см` : '—';
+          const npu = (data.npu_diff_m !== null && data.npu_diff_m !== undefined) ? `${data.npu_diff_m > 0 ? '+' : ''}${data.npu_diff_m} м` : '—';
+          badge.title = `Рыбинское вдхр (${data.date}):\nУровень: ${data.level_m} м БС (до НПУ: ${npu})\nСутки: ${data.delta_24h_cm || 0} см | Неделя: ${d7} | Месяц: ${d30}\n\n${data.advice}`;
+        }
+      } catch (err) {
+        console.error('Failed to load water level:', err);
+      }
+    }
+
+    function showWaterLevelDetails() {
+      if (!waterLevelCache) return;
+      const w = waterLevelCache;
+      const d7 = (w.delta_7d_cm !== null && w.delta_7d_cm !== undefined) ? `${w.delta_7d_cm > 0 ? '+' : ''}${w.delta_7d_cm} см` : '—';
+      const d30 = (w.delta_30d_cm !== null && w.delta_30d_cm !== undefined) ? `${w.delta_30d_cm > 0 ? '+' : ''}${w.delta_30d_cm} см` : '—';
+      const d24 = (w.delta_24h_cm !== null && w.delta_24h_cm !== undefined) ? `${w.delta_24h_cm > 0 ? '+' : ''}${w.delta_24h_cm} см` : '—';
+      const npu = (w.npu_diff_m !== null && w.npu_diff_m !== undefined) ? `${w.npu_diff_m > 0 ? '+' : ''}${w.npu_diff_m} м` : '—';
+      alert(
+        `🌊 Уровень Рыбинского водохранилища\n` +
+        `📍 Гидропост Череповец (Шексна) · ${w.date}\n\n` +
+        `• Текущий уровень: ${w.level_m} м БС (${w.level_cm} см)\n` +
+        `• До нормы (НПУ 101.81 м): ${npu}\n` +
+        `• За сутки (24ч): ${d24}\n` +
+        `• За 7 дней (неделя): ${d7}\n` +
+        `• За 30 дней (месяц): ${d30}\n\n` +
+        `ℹ️ Ситуация на спотах:\n${w.advice}\n\n` +
+        `Источник: ${w.source}`
+      );
+    }
+
+    async function loadExecutiveSummary() {
+      try {
+        const resp = await fetch('/api/cherepovets/summary');
+        const data = await resp.json();
+        if (!data || data.error) return;
+
+        // Status badge and title
+        const s = data.status;
+        const dot = document.getElementById('execStatusDot');
+        const title = document.getElementById('execStatusTitle');
+        const badge = document.getElementById('execStatusBadge');
+        const verdict = document.getElementById('execVerdictText');
+
+        title.textContent = s.title;
+        title.style.color = s.color;
+        dot.style.backgroundColor = s.color;
+        badge.className = `text-[11px] font-semibold px-2 py-0.5 rounded border ${s.badge_class}`;
+        verdict.textContent = data.human_verdict;
+
+        // Window & Peak
+        const w = data.best_window;
+        document.getElementById('execBestWindow').textContent = `${w.window_str} (${w.dominant_direction})`;
+        document.getElementById('execPeakSpeed').textContent = `${w.peak_speed} м/с (до ${w.peak_gust} м/с)`;
+
+        // Top spots (Enlarged, bold, numbered badge, clickable)
+        const topEl = document.getElementById('execTopSpots');
+        if (data.spot_recommendations.top && data.spot_recommendations.top.length > 0) {
+          topEl.innerHTML = data.spot_recommendations.top.slice(0, 3).map((sp, idx) => `
+            <div class="flex items-center justify-between p-2 rounded-lg bg-emerald-950/40 border border-emerald-900/60 hover:border-emerald-500/80 transition cursor-pointer" onclick="selectSpotFromMap('${sp.id}')" title="Выбрать спот ${sp.name}">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-5 h-5 rounded-full bg-emerald-500 text-slate-950 font-black text-xs flex items-center justify-center shrink-0 shadow-sm">${idx + 1}</span>
+                <span class="font-bold text-xs sm:text-sm text-white truncate hover:text-emerald-300">${sp.name}</span>
+              </div>
+              <span class="text-[11px] font-bold text-emerald-400 shrink-0 ml-2">${sp.safety_label.split('(')[0].trim()}</span>
+            </div>
+          `).join('');
+        } else {
+          topEl.innerHTML = '<span class="text-xs text-slate-400">Нет спотов с комфортным прижимным ветром</span>';
+        }
+
+        // Avoid spots
+        const avoidEl = document.getElementById('execAvoidSpots');
+        const avoidList = [...(data.spot_recommendations.danger || []), ...(data.spot_recommendations.caution || [])];
+        if (avoidList.length > 0) {
+          avoidEl.innerHTML = avoidList.slice(0, 2).map(sp => `
+            <div class="flex items-center justify-between p-1.5 rounded-lg bg-rose-950/30 border border-rose-900/50">
+              <span class="font-medium text-xs text-rose-300">✗ ${sp.name}</span>
+              <span class="text-[11px] text-rose-400/90 font-semibold">${sp.safety_label.split('(')[0].trim()}</span>
+            </div>
+          `).join('');
+        } else {
+          avoidEl.innerHTML = '<span class="text-xs text-emerald-400/80">Опасных направлений нет</span>';
+        }
+
+        // Gear
+        const g = data.gear;
+        document.getElementById('execGear').innerHTML = `
+          <div>🪁 Кайт твинтип: <span class="font-semibold text-white">${g.kite_twintip}</span></div>
+          <div>🏄 Винг: <span class="font-semibold text-white">${g.wingfoil}</span> <span class="text-[10px] text-slate-400">(${g.wing_foil_area})</span></div>
+        `;
+
+        // Water Acceleration
+        const lc = data.live_comparison;
+        const wAccEl = document.getElementById('execWaterAcc');
+        if (lc && lc.water_acceleration) {
+          wAccEl.innerHTML = `🌊 <b>Разгон над водой:</b> <span class="text-emerald-400">${lc.water_acceleration.label}</span> <span class="text-[10px] text-slate-400">(Поляна ${lc.water_polyana.speed} vs Аэропорт ${lc.land_airport.speed})</span>`;
+        } else if (lc && lc.water_polyana) {
+          wAccEl.innerHTML = `🌊 <b>Поляна (вода):</b> ${lc.water_polyana.speed} м/с, порывы ${lc.water_polyana.gust} м/с`;
+        } else {
+          wAccEl.textContent = `Уверенность моделей: ${data.confidence.label}`;
+        }
+
+      } catch (err) {
+        console.error('Failed to load executive summary:', err);
+      }
+    }
+
+    let allSpotsCache = [];
+
+    async function loadSpots() {
+      try {
+        const resp = await fetch('/api/spots');
+        allSpotsCache = await resp.json();
+
+        renderSpotSelect();
+
+        const filterCheck = document.getElementById('only1chipFilter');
+        if (filterCheck) {
+          filterCheck.addEventListener('change', () => {
+            renderSpotSelect();
+          });
+        }
+
+        const select = document.getElementById('spotSelect');
+        select.addEventListener('change', (e) => {
+          currentSpotId = e.target.value;
+          loadSpotData(currentSpotId);
+        });
+      } catch (err) {
+        console.error('Failed to load spots:', err);
+      }
+    }
+
+    function renderSpotSelect() {
+      const select = document.getElementById('spotSelect');
+      if (!select) return;
+
+      const only1chip = document.getElementById('only1chipFilter')?.checked;
+      select.innerHTML = '';
+
+      let filtered = allSpotsCache;
+      if (only1chip) {
+        filtered = filtered.filter(s => !!s.station_id && s.station_id !== 'ULWC');
+      }
+
+      const groups = [
+        { key: 'cherepovets', label: 'Рыбинское вдхр. (Череповец / Север)' },
+        { key: 'yaroslavl', label: 'Рыбинское вдхр. & Волга (Ярославль / Юг)' },
+        { key: 'lakes', label: 'Озёра (Кубенское, Плещеево, Белое, Онега)' }
+      ];
+
+      groups.forEach(g => {
+        const spotsInGroup = filtered.filter(s => (s.region_group || 'cherepovets') === g.key);
+        if (spotsInGroup.length > 0) {
+          const optGroup = document.createElement('optgroup');
+          optGroup.label = g.label;
+          optGroup.className = 'bg-slate-900 text-sky-400 font-bold';
+          spotsInGroup.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s.id;
+            opt.className = 'bg-slate-800 text-slate-100 font-normal';
+            const prefix = (s.station_id && s.station_id !== 'ULWC') ? '📡 ' : '';
+            opt.textContent = `${prefix}${s.name}`;
+            if (s.id === currentSpotId) opt.selected = true;
+            optGroup.appendChild(opt);
+          });
+          select.appendChild(optGroup);
+        }
+      });
+
+      if (!filtered.some(s => s.id === currentSpotId) && filtered.length > 0) {
+        currentSpotId = filtered[0].id;
+        select.value = currentSpotId;
+        loadSpotData(currentSpotId);
+      }
+    }
+
+    async function loadSpotData(spotId) {
+      document.getElementById('btnChartPng').href = `/api/spots/${spotId}/chart/forecast.png`;
+      const btnHist = document.getElementById('btnHistoryPng');
+      if (btnHist) btnHist.href = `/api/spots/${spotId}/chart/history.png`;
+
+      loadCurrentStation(spotId);
+      loadForecast(spotId);
+      loadAccuracy(spotId);
+      if (typeof updateActiveMapPin === 'function') updateActiveMapPin();
+    }
+
+    async function loadCurrentStation(spotId) {
+      const spotObj = allSpotsCache.find(s => s.id === spotId);
+      const hasSensor = spotObj && spotObj.station_id;
+      const titleEl = document.getElementById('liveCardTitle');
+      const dotEl = document.getElementById('liveDot');
+      
+      if (titleEl) {
+        titleEl.textContent = hasSensor ? 'Датчик 1chip · Сейчас' : 'Физ. датчик не установлен · Только прогноз';
+      }
+      if (dotEl) {
+        dotEl.className = hasSensor 
+          ? 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse' 
+          : 'w-2.5 h-2.5 rounded-full bg-slate-500';
+      }
+
+      try {
+        const resp = await fetch(`/api/spots/${spotId}/current`);
+        const r = await resp.json();
+        if (r && r.wind_avg !== undefined) {
+          currentLiveWind = r.wind_avg;
+          document.getElementById('liveAvg').textContent = r.wind_avg.toFixed(1);
+          document.getElementById('liveGust').textContent = r.wind_max.toFixed(1);
+          document.getElementById('liveMin').textContent = r.wind_min !== null ? r.wind_min.toFixed(1) : '-';
+          
+          const deg = Math.round(r.wind_dir || 0);
+          document.getElementById('liveDirDeg').textContent = deg;
+          document.getElementById('liveArrow').style.transform = `rotate(${deg + 180}deg)`;
+
+          const val = Math.round(deg / 22.5);
+          const compassArr = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"];
+          document.getElementById('liveDirCompass').textContent = compassArr[val % 16];
+
+          document.getElementById('liveTemp').textContent = r.temperature !== null ? (r.temperature > 0 ? `+${r.temperature.toFixed(1)}` : r.temperature.toFixed(1)) : '-';
+          
+          if (r.temperature !== null) {
+            const vKmh = r.wind_avg * 3.6;
+            let chill = r.temperature;
+            if (r.temperature <= 10.0 && r.wind_avg >= 1.3) {
+              chill = 13.12 + 0.6215 * r.temperature - 11.37 * Math.pow(vKmh, 0.16) + 0.3965 * r.temperature * Math.pow(vKmh, 0.16);
+            }
+            document.getElementById('liveChill').textContent = chill > 0 ? `+${chill.toFixed(1)}°` : `${chill.toFixed(1)}°`;
+          } else {
+            document.getElementById('liveChill').textContent = '-';
+          }
+
+          const dt = new Date(r.timestamp * 1000);
+          document.getElementById('stationTime').textContent = `${dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})} МСК`;
+        } else {
+          document.getElementById('liveAvg').textContent = '—';
+          document.getElementById('liveGust').textContent = '—';
+          document.getElementById('liveMin').textContent = '—';
+          document.getElementById('liveDirDeg').textContent = '—';
+          document.getElementById('liveDirCompass').textContent = '—';
+          document.getElementById('liveTemp').textContent = '—';
+          document.getElementById('liveChill').textContent = '—';
+          document.getElementById('stationTime').textContent = hasSensor ? 'Оффлайн' : 'Только прогноз';
+        }
+      } catch (e) {
+        console.error('Error fetching station current:', e);
+      }
+    }
+
+    function toggleChartModels(showAll) {
+      showAllModels = showAll;
+      const bAll = document.getElementById('btnFilterAll');
+      const bMain = document.getElementById('btnFilterMain');
+      if (bAll && bMain) {
+        bAll.className = showAll 
+          ? 'px-2.5 py-1 rounded font-bold bg-sky-600 text-white transition shadow' 
+          : 'px-2.5 py-1 rounded font-medium text-slate-300 hover:text-white transition';
+        bMain.className = !showAll 
+          ? 'px-2.5 py-1 rounded font-bold bg-sky-600 text-white transition shadow' 
+          : 'px-2.5 py-1 rounded font-medium text-slate-300 hover:text-white transition';
+      }
+
+      if (!forecastChartInstance) return;
+      const modelLabels = ['🔴 Красный Windy (ECMWF)', '🤖 AIFS (ИИ)', 'ICON', '🔵 Синий Windy (GFS)', 'ECMWF (Windy)', 'ECMWF AIFS (ИИ)', 'ICON (Германия)', 'GFS (США)'];
+      forecastChartInstance.data.datasets.forEach(ds => {
+        if (modelLabels.includes(ds.label)) {
+          ds.hidden = !showAll;
+        }
+      });
+      forecastChartInstance.update();
+    }
+
+    function resetChartZoom() {
+      if (forecastChartInstance) {
+        const nowMs = Date.now();
+        forecastChartInstance.options.scales.x.min = new Date(nowMs - 12 * 3600 * 1000).toISOString();
+        forecastChartInstance.options.scales.x.max = new Date(nowMs + 36 * 3600 * 1000).toISOString();
+        forecastChartInstance.update();
+      }
+    }
+
+    function selectSpot(spotId) {
+      const select = document.getElementById('spotSelect');
+      if (select) select.value = spotId;
+      currentSpotId = spotId;
+      loadSpotData(spotId);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    async function loadSpotComparison() {
+      try {
+        const resp = await fetch('/api/spots/comparison');
+        if (!resp.ok) return;
+        const data = await resp.json();
+        if (!data || !data.spots) return;
+
+        if (data.time_str) {
+          const lu = document.getElementById('compLastUpdate');
+          if (lu) lu.textContent = `Обновлено в ${data.time_str} МСК`;
+        }
+
+        const top = data.top_spot;
+        if (top) {
+          const nm = document.getElementById('compTopSpotName');
+          const sh = document.getElementById('compTopSpotShore');
+          const sp = document.getElementById('compTopSpotSpeed');
+          const dr = document.getElementById('compTopSpotDir');
+          if (nm) nm.textContent = `${top.name} (${top.water_body})`;
+          if (sh) sh.textContent = `${top.shore_status} · ${top.verdict}`;
+          if (sp) sp.textContent = `${top.speed} м/с`;
+          if (dr) dr.textContent = `порывы ${top.gust} м/с · ${top.wind_dir_compass} (${top.wind_dir}°)`;
+        }
+
+        const tbody = document.getElementById('spotComparisonBody');
+        if (!tbody) return;
+        tbody.innerHTML = '';
+
+        const spots = data.top_5 || data.spots || [];
+        spots.forEach(s => {
+          const tr = document.createElement('tr');
+          const isTop = top && top.spot_id === s.spot_id;
+          tr.className = isTop ? 'bg-sky-950/25 font-semibold' : 'hover:bg-slate-800/40 transition';
+
+          const sourceBadge = s.has_live 
+            ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800/60 ml-1">Датчик</span>'
+            : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700 ml-1">Модель</span>';
+
+          tr.innerHTML = `
+            <td class="py-2.5 px-3">
+              <div class="flex items-center gap-1.5 cursor-pointer text-white hover:text-sky-400" onclick="selectSpot('${s.spot_id}')">
+                ${isTop ? '<i class="fa-solid fa-crown text-amber-400 text-xs"></i>' : ''}
+                <span class="font-bold">${s.name}</span>
+              </div>
+              <div class="text-[11px] text-slate-400">${s.water_body}</div>
+            </td>
+            <td class="py-2.5 px-3">
+              <div class="flex items-center">
+                <span class="text-sm font-black text-white">${s.speed}</span>
+                <span class="text-xs text-slate-400 ml-1">м/с</span>
+                ${sourceBadge}
+              </div>
+              <div class="text-[11px] text-orange-400 font-mono">пор. ${s.gust} м/с</div>
+            </td>
+            <td class="py-2.5 px-3">
+              <div class="text-slate-200 font-medium">${s.shore_status}</div>
+              <div class="text-[11px] text-slate-400">${s.wind_dir_compass} (${s.wind_dir}°)</div>
+            </td>
+            <td class="py-2.5 px-3">
+              <span class="inline-block px-2 py-1 rounded text-[11px] font-bold" style="background-color: ${s.badge_color}22; color: ${s.badge_color}; border: 1px solid ${s.badge_color}55;">
+                ${s.verdict}
+              </span>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (e) {
+        console.error('Error loading spot comparison:', e);
+      }
+    }
+
+    function parseTargetTime(tStr) {
+      if (!tStr) return 0;
+      if (tStr.includes('+') || tStr.includes('Z')) return new Date(tStr).getTime();
+      return new Date(tStr + '+03:00').getTime();
+    }
+
+    async function loadForecast(spotId) {
+      try {
+        const [respFc, respHist] = await Promise.all([
+          fetch(`/api/spots/${spotId}/forecast`),
+          fetch(`/api/spots/${spotId}/history?hours=72`).catch(() => null)
+        ]);
+
+        const rows = await respFc.json();
+        let histRows = [];
+        if (respHist && respHist.ok) {
+          try {
+            histRows = await respHist.json();
+          } catch (e) {}
+        }
+
+        if (!rows || !rows.length) return;
+
+        // Find nearest hour row to NOW
+        const nowMs = Date.now();
+        let nowIdx = 0;
+        let minDiff = Infinity;
+        for (let i = 0; i < rows.length; i++) {
+          const diff = Math.abs(parseTargetTime(rows[i].target_time) - nowMs);
+          if (diff < minDiff) {
+            minDiff = diff;
+            nowIdx = i;
+          }
+        }
+
+        const next = rows[nowIdx].consensus;
+        document.getElementById('nextHoursSpeed').textContent = `${next.wind_speed} м/с (${next.wind_dir_compass})`;
+        document.getElementById('nextHoursGust').textContent = `${next.wind_gust} м/с`;
+
+        const shore = next.shore_safety;
+        const sBadge = document.getElementById('shoreSafetyBadge');
+        const alertBanner = document.getElementById('shoreAlertBanner');
+        const alertText = document.getElementById('shoreAlertText');
+
+        if (shore) {
+          sBadge.textContent = shore.label;
+          if (shore.safety === 'danger') {
+            sBadge.className = 'text-xs px-2 py-0.5 rounded font-medium bg-rose-950 text-rose-400 border border-rose-800';
+            alertBanner.className = 'mt-3 text-xs rounded-lg p-2.5 bg-rose-950/40 border border-rose-800 text-rose-300 flex items-center gap-2';
+            alertBanner.classList.remove('hidden');
+            alertText.textContent = shore.description;
+          } else {
+            sBadge.className = 'text-xs px-2 py-0.5 rounded font-medium bg-emerald-950 text-emerald-400 border border-emerald-800/60';
+            alertBanner.classList.add('hidden');
+          }
+        }
+
+        const badge = document.getElementById('consensusBadge');
+        badge.textContent = next.agreement_label;
+        if (next.agreement === 'high') {
+          badge.className = 'text-xs px-2 py-0.5 rounded font-medium bg-emerald-950 text-emerald-400 border border-emerald-800/60';
+        } else if (next.agreement === 'medium') {
+          badge.className = 'text-xs px-2 py-0.5 rounded font-medium bg-amber-950 text-amber-400 border border-amber-800/60';
+        } else {
+          badge.className = 'text-xs px-2 py-0.5 rounded font-medium bg-rose-950 text-rose-400 border border-rose-800/60';
+        }
+
+        // Slices for chart: from -72 hours to +72 hours (pan left reveals history)
+        const pastCutoff = nowMs - 72 * 3600 * 1000;
+        const futureCutoff = nowMs + 72 * 3600 * 1000;
+        const chartFcRows = rows.filter(r => {
+          const t = parseTargetTime(r.target_time);
+          return t >= pastCutoff && t <= futureCutoff;
+        });
+
+        renderForecastChart(chartFcRows, histRows);
+      } catch (e) {
+        console.error('Error fetching forecast:', e);
+      }
+    }
+
+    function renderForecastChart(fcRows, histRows) {
+      const ctx = document.getElementById('forecastChart').getContext('2d');
+      if (forecastChartInstance) forecastChartInstance.destroy();
+
+      const nowMs = Date.now();
+      const pastCutoff = nowMs - 72 * 3600 * 1000;
+
+      let sampledHist = [];
+      if (histRows && histRows.length) {
+        const filteredHist = histRows.filter(r => (r.timestamp * 1000) >= pastCutoff);
+        const step = Math.max(1, Math.floor(filteredHist.length / 150));
+        for (let i = 0; i < filteredHist.length; i += step) {
+          sampledHist.push(filteredHist[i]);
+        }
+        if (filteredHist.length > 0 && sampledHist[sampledHist.length - 1] !== filteredHist[filteredHist.length - 1]) {
+          sampledHist.push(filteredHist[filteredHist.length - 1]);
+        }
+      }
+
+      const hasHistory = sampledHist.length >= 3;
+      const subEl = document.getElementById('forecastSubtitle');
+      const leg1chip = document.getElementById('legend1chip');
+      const leg1chipGust = document.getElementById('legend1chipGust');
+      if (subEl) {
+        if (hasHistory) {
+          subEl.innerHTML = '<span class="text-cyan-400 font-semibold">◀ Свайп влево: история за 3 дня</span> · <span class="text-emerald-400 font-semibold">Консенсус и 4 модели (ECMWF, GFS, ICON, AIFS) ▶</span>';
+          if (leg1chip) leg1chip.style.display = 'inline-flex';
+          if (leg1chipGust) leg1chipGust.style.display = 'inline-flex';
+        } else {
+          subEl.innerHTML = 'Прогноз 4 мировых моделей (ECMWF, GFS, ICON, AIFS) и консенсус на 48 часов';
+          if (leg1chip) leg1chip.style.display = 'none';
+          if (leg1chipGust) leg1chipGust.style.display = 'none';
+        }
+      }
+
+      const datasets = [];
+
+      // 1. Fact readings from 1chip sensor on water
+      if (hasHistory) {
+        datasets.push({
+          label: '1chip датчик',
+          data: sampledHist.map(r => ({ x: r.timestamp * 1000, y: r.wind_avg })),
+          borderColor: '#06b6d4',
+          backgroundColor: 'rgba(6, 182, 212, 0.12)',
+          borderWidth: 2.2,
+          pointRadius: 0,
+          fill: true,
+          tension: 0.25,
+          order: 1
+        });
+        datasets.push({
+          label: '1chip порывы',
+          data: sampledHist.map(r => ({ x: r.timestamp * 1000, y: r.wind_max })),
+          borderColor: '#f97316',
+          borderDash: [3, 3],
+          borderWidth: 1.1,
+          pointRadius: 0,
+          fill: false,
+          tension: 0.25,
+          order: 2
+        });
+      }
+
+      // 2. Consensus curve (green bold)
+      datasets.push({
+        label: 'Консенсус',
+        data: fcRows.map(r => ({ x: parseTargetTime(r.target_time), y: r.consensus.wind_speed })),
+        borderColor: '#10b981',
+        borderWidth: 2.4,
+        pointRadius: 0,
+        tension: 0.3,
+        order: 3
+      });
+
+      // 3. Forecast gusts (rose dashed)
+      datasets.push({
+        label: 'Порывы (прогноз)',
+        data: fcRows.map(r => ({ x: parseTargetTime(r.target_time), y: r.consensus.wind_gust })),
+        borderColor: '#f43f5e',
+        borderDash: [4, 4],
+        borderWidth: 1.3,
+        pointRadius: 0,
+        fill: false,
+        tension: 0.3,
+        order: 4
+      });
+
+      // 4. Individual 4 models
+      datasets.push(
+        {
+          label: '🔴 Красный Windy (ECMWF)',
+          data: fcRows.map(r => ({ x: parseTargetTime(r.target_time), y: r.models.ecmwf_ifs025 ? r.models.ecmwf_ifs025.wind_speed : null })),
+          borderColor: '#ef4444',
+          borderWidth: 1.2,
+          pointRadius: 0,
+          tension: 0.3,
+          hidden: !showAllModels,
+          order: 5
+        },
+        {
+          label: '🤖 AIFS (ИИ)',
+          data: fcRows.map(r => ({ x: parseTargetTime(r.target_time), y: r.models.ecmwf_aifs025_single ? r.models.ecmwf_aifs025_single.wind_speed : null })),
+          borderColor: '#c084fc',
+          borderWidth: 1.2,
+          borderDash: [3, 3],
+          pointRadius: 0,
+          tension: 0.3,
+          hidden: !showAllModels,
+          order: 6
+        },
+        {
+          label: 'ICON',
+          data: fcRows.map(r => ({ x: parseTargetTime(r.target_time), y: r.models.icon_seamless ? r.models.icon_seamless.wind_speed : null })),
+          borderColor: '#fbbf24',
+          borderWidth: 1.2,
+          pointRadius: 0,
+          tension: 0.3,
+          hidden: !showAllModels,
+          order: 7
+        },
+        {
+          label: '🔵 Синий Windy (GFS)',
+          data: fcRows.map(r => ({ x: parseTargetTime(r.target_time), y: r.models.gfs_seamless ? r.models.gfs_seamless.wind_speed : null })),
+          borderColor: '#3b82f6',
+          borderWidth: 1.2,
+          pointRadius: 0,
+          tension: 0.3,
+          hidden: !showAllModels,
+          order: 8
+        }
+      );
+
+      forecastChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          datasets: datasets
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: {
+              type: 'time',
+              min: new Date(nowMs - 12 * 3600 * 1000).toISOString(),
+              max: new Date(nowMs + 36 * 3600 * 1000).toISOString(),
+              time: {
+                unit: 'hour',
+                stepSize: 3,
+                displayFormats: {
+                  hour: 'dd.MM HH:mm',
+                  day: 'dd.MM'
+                },
+                tooltipFormat: 'dd.MM.yyyy HH:mm'
+              },
+              grid: { color: '#1e293b' },
+              ticks: { color: '#94a3b8', maxRotation: 0, font: { size: 10 } }
+            },
+            y: {
+              grid: { color: '#1e293b' },
+              ticks: { color: '#94a3b8', font: { size: 10 } },
+              title: { display: true, text: 'Ветер (м/с)', color: '#94a3b8', font: { size: 10 } },
+              beginAtZero: true,
+              suggestedMax: 15
+            }
+          },
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              callbacks: {
+                label: function(context) {
+                  let label = context.dataset.label || '';
+                  if (label) label += ': ';
+                  if (context.parsed.y !== null) {
+                    label += context.parsed.y.toFixed(1) + ' м/с';
+                  }
+                  return label;
+                }
+              }
+            },
+            zoom: {
+              pan: {
+                enabled: true,
+                mode: 'x',
+                threshold: 0
+              },
+              zoom: {
+                wheel: { enabled: true },
+                pinch: { enabled: true },
+                mode: 'x'
+              }
+            }
+          }
+        }
+      });
+    }
+
+    async function loadAccuracy(spotId) {
+      try {
+        const resp = await fetch(`/api/spots/${spotId}/accuracy`);
+        const data = await resp.json();
+        const tbody = document.getElementById('accuracyTableBody');
+        tbody.innerHTML = '';
+
+        if (!data.rankings || !data.rankings.length) {
+          const spotObj = allSpotsCache.find(s => s.id === spotId);
+          const hasSensor = spotObj && spotObj.station_id;
+          const msg = hasSensor 
+            ? 'Накапливаем замеры станции...' 
+            : 'Для этого спота физ. датчик не установлен (оценка точности доступна для Поляны, Городища, Рыбинска и Аэропорта)';
+          tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-slate-500">${msg}</td></tr>`;
+          return;
+        }
+
+        data.rankings.forEach((r, idx) => {
+          const tr = document.createElement('tr');
+          tr.className = idx === 0 ? 'bg-sky-950/20' : '';
+          tr.innerHTML = `
+            <td class="py-2 px-3 font-semibold text-white">${r.model_name}</td>
+            <td class="py-2 px-3 text-slate-400">${r.samples} ч</td>
+            <td class="py-2 px-3 text-emerald-400 font-bold">${r.mae} м/с</td>
+            <td class="py-2 px-3 text-slate-300">${r.bias_description} (${r.bias > 0 ? '+' : ''}${r.bias})</td>
+            <td class="py-2 px-3">
+              <span class="px-2 py-0.5 rounded text-[11px] font-semibold ${idx === 0 ? 'bg-emerald-950 text-emerald-400' : 'bg-slate-800 text-slate-400'}">
+                ${idx === 0 ? 'Лучшая' : '#' + (idx + 1)}
+              </span>
+            </td>
+          `;
+          tbody.appendChild(tr);
+        });
+      } catch (e) {
+        console.error('Error fetching accuracy:', e);
+      }
+    }
+
+    function setupCalcListeners() {
+      const wSlider = document.getElementById('calcWeight');
+      const vSlider = document.getElementById('calcWind');
+      wSlider.addEventListener('input', updateGearCalc);
+      vSlider.addEventListener('input', updateGearCalc);
+    }
+
+    function useCurrentWindForCalc() {
+      if (currentLiveWind && currentLiveWind > 0) {
+        document.getElementById('calcWind').value = currentLiveWind.toFixed(1);
+        updateGearCalc();
+      }
+    }
+
+    async function updateGearCalc() {
+      const weight = parseFloat(document.getElementById('calcWeight').value);
+      const wind = parseFloat(document.getElementById('calcWind').value);
+
+      document.getElementById('calcWeightLabel').textContent = weight;
+      document.getElementById('calcWindLabel').textContent = wind.toFixed(1);
+
+      try {
+        const resp = await fetch(`/api/calculator?wind=${wind}&weight=${weight}`);
+        const data = await resp.json();
+        if (data.status === 'ok') {
+          const r = data.recommendations;
+          document.getElementById('calcWingSize').textContent = r.wingfoil.size;
+          document.getElementById('calcFoilSize').textContent = r.wingfoil.ideal_foil;
+          document.getElementById('calcKiteSize').textContent = r.kite_twintip.size;
+          document.getElementById('calcKiteFoilSize').textContent = r.kite_foil.size;
+          document.getElementById('calcSailSize').textContent = r.windsurf.size;
+
+          document.getElementById('quickGearSize').textContent = `Винг ${r.wingfoil.size} / Кайт ${r.kite_twintip.size}`;
+        }
+      } catch (e) {
+        console.error('Error updating gear calc:', e);
+      }
+    }
+
+    // --- Spots Map (Leaflet Satellite & Meteoinfo DMRL) ---
+    let radarMap = null;
+    let spotMapMarkers = {};
+
+    function initRadarMap() {
+      if (radarMap) {
+        radarMap.invalidateSize();
+        return;
+      }
+
+      radarMap = L.map('radarMap', {
+        center: [58.55, 38.60],
+        zoom: 8,
+        minZoom: 6,
+        maxZoom: 16
+      });
+
+      // 1. Satellite HD Map (Esri World Imagery) - Shows real water, beaches, shoreline
+      const satLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+        attribution: '&copy; Esri, Maxar',
+        maxZoom: 18
+      });
+
+      // 2. Dark Gray Canvas (Esri) - Clean, dark
+      const darkBase = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+        attribution: '&copy; Esri, HERE',
+        maxZoom: 16
+      });
+      const darkRef = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}', {
+        maxZoom: 16,
+        zIndex: 5
+      });
+      const darkLayer = L.layerGroup([darkBase, darkRef]);
+
+      // 3. OpenStreetMap
+      const osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19
+      });
+
+      satLayer.addTo(radarMap);
+
+      L.control.layers({
+        "🛰 Спутник (HD)": satLayer,
+        "🌙 Тёмная карта": darkLayer,
+        "🗺 Схема (OSM)": osmLayer
+      }, null, { position: 'topright' }).addTo(radarMap);
+
+      const spots = allSpotsCache && allSpotsCache.length ? allSpotsCache : [];
+      renderSpotPills(spots);
+
+      spots.forEach(s => {
+        if (s.latitude && s.longitude) {
+          const isCurrent = s.id === currentSpotId;
+          const hasStation = !!s.station_id && s.station_id !== 'ULWC';
+
+          const pinHtml = `
+            <div id="pin-${s.id}" class="spot-map-pin ${isCurrent ? 'active-spot' : ''} ${hasStation ? 'has-sensor' : ''}">
+              <span class="dot"></span>
+              <span>${s.name}</span>
+              ${hasStation ? '<span class="tag">1chip</span>' : ''}
+            </div>
+          `;
+
+          const icon = L.divIcon({
+            className: 'custom-spot-pin-wrapper',
+            html: pinHtml,
+            iconSize: [0, 0]
+          });
+
+          const marker = L.marker([s.latitude, s.longitude], { icon: icon }).addTo(radarMap);
+          spotMapMarkers[s.id] = { marker, spot: s };
+
+          const yandexMapsUrl = `https://yandex.ru/maps/?pt=${s.longitude},${s.latitude}&z=14&l=sat`;
+
+          const popupHtml = `
+            <div class="p-2 space-y-2 min-w-[220px] text-slate-100 font-sans">
+              <div class="flex items-center justify-between gap-2 border-b border-slate-700 pb-1.5">
+                <div class="font-bold text-sm text-sky-400">${s.name}</div>
+                <span class="text-[10px] px-1.5 py-0.5 rounded font-semibold ${hasStation ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-slate-800 text-slate-400 border border-slate-700'}">
+                  ${hasStation ? '📡 Датчик 1chip' : '🔮 Прогноз 4 моделей'}
+                </span>
+              </div>
+              <div class="text-xs text-slate-300 flex items-center gap-1.5">
+                <i class="fa-solid fa-water text-slate-400"></i> ${s.water_body || ''} · ${s.region || ''}
+              </div>
+              <div class="text-[11px] text-slate-400 leading-snug">
+                ${s.description || ''}
+              </div>
+              <div class="text-[11px] text-slate-300 bg-slate-950/70 p-1.5 rounded border border-slate-800 flex items-center justify-between">
+                <span>🧭 Направление берега:</span>
+                <span class="font-bold text-white">${s.shore_facing_deg || '—'}°</span>
+              </div>
+              <div class="pt-1 space-y-1.5">
+                <button onclick="selectSpotFromMap('${s.id}')" class="w-full py-2 px-3 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow flex items-center justify-center gap-1.5 transition cursor-pointer">
+                  <i class="fa-solid fa-arrow-right"></i> Выбрать этот спот и открыть прогноз
+                </button>
+                <a href="${yandexMapsUrl}" target="_blank" rel="noopener" class="w-full py-1.5 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold text-xs border border-slate-700 flex items-center justify-center gap-1.5 transition">
+                  <i class="fa-solid fa-location-arrow"></i> Открыть в Яндекс.Картах
+                </a>
+              </div>
+            </div>
+          `;
+          marker.bindPopup(popupHtml);
+        }
+      });
+    }
+
+    function renderSpotPills(spots) {
+      const container = document.getElementById('spotPillsContainer');
+      if (!container) return;
+      container.innerHTML = '';
+
+      spots.forEach(s => {
+        const isCurrent = s.id === currentSpotId;
+        const hasStation = !!s.station_id && s.station_id !== 'ULWC';
+        const btn = document.createElement('button');
+        btn.id = `pill-${s.id}`;
+        btn.onclick = () => focusSpotOnMap(s.id);
+        btn.className = `px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition flex items-center gap-1.5 cursor-pointer border ${
+          isCurrent 
+            ? 'bg-sky-600 text-white border-sky-400 shadow' 
+            : 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+        }`;
+        btn.innerHTML = `
+          <span class="w-1.5 h-1.5 rounded-full ${hasStation ? 'bg-emerald-400' : 'bg-sky-400'}"></span>
+          <span>${s.name}</span>
+        `;
+        container.appendChild(btn);
+      });
+    }
+
+    function updateActiveMapPin() {
+      document.querySelectorAll('.spot-map-pin').forEach(el => el.classList.remove('active-spot'));
+      const activePin = document.getElementById(`pin-${currentSpotId}`);
+      if (activePin) activePin.classList.add('active-spot');
+
+      document.querySelectorAll('#spotPillsContainer button').forEach(b => {
+        b.className = 'px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition flex items-center gap-1.5 cursor-pointer border bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700';
+      });
+      const activePill = document.getElementById(`pill-${currentSpotId}`);
+      if (activePill) {
+        activePill.className = 'px-2.5 py-1 rounded-lg text-xs font-medium shrink-0 transition flex items-center gap-1.5 cursor-pointer border bg-sky-600 text-white border-sky-400 shadow';
+      }
+    }
+
+    function focusSpotOnMap(spotId) {
+      const item = spotMapMarkers[spotId];
+      if (!item || !radarMap) return;
+      radarMap.setView([item.spot.latitude, item.spot.longitude], 11, { animate: true });
+      item.marker.openPopup();
+    }
+
+    function selectSpotFromMap(spotId) {
+      currentSpotId = spotId;
+      const select = document.getElementById('spotSelect');
+      if (select) select.value = spotId;
+      loadSpotData(spotId);
+      switchTab('forecast');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function setRadarMode(mode) {
+      const meteoCont = document.getElementById('radarMeteoinfoContainer');
+      const spotsCont = document.getElementById('radarSpotsMapContainer');
+      const btnMeteo = document.getElementById('btnRadarModeMeteoinfo');
+      const btnSpots = document.getElementById('btnRadarModeSpots');
+
+      if (mode === 'meteoinfo') {
+        meteoCont.classList.remove('hidden');
+        spotsCont.classList.add('hidden');
+        btnMeteo.className = 'px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 bg-sky-600 text-white shadow';
+        btnSpots.className = 'px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+      } else {
+        meteoCont.classList.add('hidden');
+        spotsCont.classList.remove('hidden');
+        btnSpots.className = 'px-3 py-1.5 rounded-md text-xs font-bold transition flex items-center gap-1.5 bg-sky-600 text-white shadow';
+        btnMeteo.className = 'px-3 py-1.5 rounded-md text-xs font-medium transition flex items-center gap-1.5 text-slate-400 hover:text-slate-200';
+        
+        if (!radarMap) {
+          initRadarMap();
+        } else {
+          setTimeout(() => radarMap.invalidateSize(), 50);
+        }
+      }
+    }
+
+    let selectedSubSpeed = 6.8;
+
+    function openSubModal() {
+      const m = document.getElementById('subModal');
+      if (!m) return;
+      const spot = allSpotsCache.find(s => s.id === currentSpotId);
+      const spotNameEl = document.getElementById('subModalSpotName');
+      if (spotNameEl && spot) {
+        const prefix = (spot.station_id && spot.station_id !== 'ULWC') ? '📡 ' : '';
+        spotNameEl.textContent = `${prefix}${spot.name} (${spot.water_body})`;
+      }
+      updateSubLink();
+      m.classList.remove('hidden');
+    }
+
+    function closeSubModal() {
+      const m = document.getElementById('subModal');
+      if (m) m.classList.add('hidden');
+    }
+
+    function setSubSpeed(spd) {
+      selectedSubSpeed = spd;
+      document.querySelectorAll('.sub-speed-btn').forEach(btn => {
+        const bSpd = parseFloat(btn.dataset.speed);
+        if (Math.abs(bSpd - spd) < 0.1) {
+          btn.className = 'sub-speed-btn py-1.5 rounded-lg border text-xs font-semibold transition border-sky-500 bg-sky-500/20 text-sky-300';
+        } else {
+          btn.className = 'sub-speed-btn py-1.5 rounded-lg border text-xs font-semibold transition border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700';
+        }
+      });
+      updateSubLink();
+    }
+
+    function updateSubLink() {
+      const btn = document.getElementById('btnVkSubLink');
+      if (btn) {
+        btn.href = `https://vk.me/club241288987?ref=sub_${currentSpotId}_${selectedSubSpeed}`;
+      }
+    }
+
+    function openGearModal() {
+      const m = document.getElementById('gearModal');
+      if (m) m.classList.remove('hidden');
+      updateGearCalc();
+    }
+
+    function closeGearModal() {
+      const m = document.getElementById('gearModal');
+      if (m) m.classList.add('hidden');
+    }
+
+    function openGuide() {
+      window.location.href = '/help';
+    }
+
+    function switchTab(tab) {
+      if (tab === 'calculator') {
+        openGearModal();
+        return;
+      }
+      if (tab === 'guide') {
+        window.location.href = '/help';
+        return;
+      }
+
+      if (window.location.hash !== '#' + tab) {
+        try { history.replaceState(null, null, '#' + tab); } catch (e) {}
+      }
+
+      ['tabForecast', 'tabRadar', 'tabAccuracy'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      });
+
+      ['tabBtnForecast', 'tabBtnRadar', 'tabBtnAccuracy'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.className = 'pb-2.5 px-1 border-b-2 border-transparent text-slate-400 hover:text-slate-200 shrink-0 font-semibold';
+      });
+
+      if (tab === 'forecast' || tab === 'history') {
+        document.getElementById('tabForecast').classList.remove('hidden');
+        document.getElementById('tabBtnForecast').className = 'pb-2.5 px-1 border-b-2 border-sky-500 text-sky-400 shrink-0 font-semibold';
+      } else if (tab === 'radar') {
+        document.getElementById('tabRadar').classList.remove('hidden');
+        document.getElementById('tabBtnRadar').className = 'pb-2.5 px-1 border-b-2 border-sky-500 text-sky-400 shrink-0 flex items-center gap-1.5 font-semibold';
+        setTimeout(() => {
+          initRadarMap();
+          if (radarMap) radarMap.invalidateSize();
+          const el = document.getElementById('tabRadar');
+          if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 50);
+      } else if (tab === 'accuracy') {
+        document.getElementById('tabAccuracy').classList.remove('hidden');
+        document.getElementById('tabBtnAccuracy').className = 'pb-2.5 px-1 border-b-2 border-sky-500 text-sky-400 shrink-0 font-semibold';
+      }
+    }
+
+    setInterval(() => {
+      loadCurrentStation(currentSpotId);
+    }, 180000);
+
+    window.addEventListener('DOMContentLoaded', init);
+  </script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+.env
+*.sqlite3
+*.sqlite3-*
+subscribed_chats.json
+scratch/
+cache/
+__pycache__/
+*.pyc
+*.png
+.pytest_cache/
+venv/
+.git

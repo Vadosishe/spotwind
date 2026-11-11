@@ -1,0 +1,199 @@
+import unittest
+import time
+import datetime
+import re
+from unittest.mock import patch, MagicMock
+from pathlib import Path
+from fastapi.testclient import TestClient
+
+from config import get_msk_now, msk_from_timestamp, MSK_TZ, load_spots
+from app import app
+from services.chart_generator import MODEL_COLORS, generate_forecast_chart
+from services.station_collector import fetch_metar_station
+from services.forecast_service import (
+    update_spot_forecast,
+    process_forecast_snapshots,
+    evaluate_shore_safety,
+    FORECAST_CACHE,
+    FORECAST_CACHE_TTL
+)
+
+client = TestClient(app)
+
+class TestFixesAndResilience(unittest.TestCase):
+    def test_model_colors(self):
+        """ECMWF must be True Red (#ef4444) and GFS must be True Blue (#3b82f6)."""
+        self.assertEqual(MODEL_COLORS["ecmwf_ifs025"], "#ef4444")
+        self.assertEqual(MODEL_COLORS["gfs_seamless"], "#3b82f6")
+        self.assertEqual(MODEL_COLORS["icon_seamless"], "#fbbf24")
+        self.assertEqual(MODEL_COLORS["ecmwf_aifs025_single"], "#c084fc")
+
+    def test_msk_timezone_helpers(self):
+        """Verify Moscow Time helpers for naive comparison and timestamp conversion."""
+        now_msk = get_msk_now()
+        self.assertIsNone(now_msk.tzinfo)
+
+        # UTC epoch 0 -> 03:00 MSK
+        dt_msk = msk_from_timestamp(0)
+        self.assertEqual(dt_msk.year, 1970)
+        self.assertEqual(dt_msk.hour, 3)
+
+    def test_calm_metar_wind_min(self):
+        """METAR 00000MPS (calm wind) must set wind_min <= wind_avg (0.0), not 0.5."""
+        sample_json = [{
+            "rawOb": "ULWC 131800Z 00000MPS 9999 NSC 05/04 Q1015 R24/CLRD// NOSIG",
+            "obsTime": 1791914400,
+            "temp": 5.0
+        }]
+        with patch("urllib.request.urlopen") as mock_url:
+            mock_resp = MagicMock()
+            mock_resp.read.return_value = str(sample_json).replace("'", '"').encode("utf-8")
+            mock_url.return_value.__enter__.return_value = mock_resp
+            readings = fetch_metar_station("ULWC", last_timestamp=0)
+            self.assertEqual(len(readings), 1)
+            self.assertEqual(readings[0]["wind_avg"], 0.0)
+            self.assertLessEqual(readings[0]["wind_min"], readings[0]["wind_avg"])
+            self.assertEqual(readings[0]["wind_min"], 0.0)
+
+    def test_forecast_caching_and_fallback(self):
+        """Verifies in-memory TTL caching and SQLite snapshot fallback during 503 errors."""
+        FORECAST_CACHE.clear()
+
+        mock_snapshots = [
+            {
+                "spot_id": "polyana",
+                "fetch_time": int(time.time()),
+                "target_time": "2026-10-14T12:00",
+                "model": "ecmwf_ifs025",
+                "wind_speed": 6.5,
+                "wind_gust": 9.0,
+                "wind_dir": 210.0,
+                "temperature": 12.0
+            },
+            {
+                "spot_id": "polyana",
+                "fetch_time": int(time.time()),
+                "target_time": "2026-10-14T12:00",
+                "model": "gfs_seamless",
+                "wind_speed": 7.0,
+                "wind_gust": 10.0,
+                "wind_dir": 220.0,
+                "temperature": 11.5
+            }
+        ]
+
+        # 1. Fallback when Open-Meteo is unavailable
+        with patch("services.forecast_service.fetch_spot_forecast", return_value=None), \
+             patch("services.forecast_service.get_latest_forecast_snapshots", return_value=mock_snapshots):
+            res = update_spot_forecast("polyana", force=True)
+            self.assertIsNotNone(res)
+            self.assertEqual(len(res), 1)
+            self.assertEqual(res[0]["target_time"], "2026-10-14T12:00")
+            self.assertIn("ecmwf_ifs025", res[0]["models"])
+            self.assertIn("gfs_seamless", res[0]["models"])
+            self.assertAlmostEqual(res[0]["consensus"]["wind_speed"], 6.8, places=1)
+
+        # 2. Subsequent call within TTL hits cache
+        with patch("services.forecast_service.fetch_spot_forecast") as mock_fetch:
+            res_cached = update_spot_forecast("polyana", force=False)
+            self.assertIsNotNone(res_cached)
+            mock_fetch.assert_not_called()
+
+    def test_web_index_template_js_integrity(self):
+        """Ensures index.html script tags have perfectly balanced braces and parentheses."""
+        html_path = Path(__file__).resolve().parent.parent / "web" / "templates" / "index.html"
+        self.assertTrue(html_path.exists())
+        content = html_path.read_text(encoding="utf-8")
+
+        scripts = re.findall(r'<script>(.*?)</script>', content, re.DOTALL)
+        self.assertGreater(len(scripts), 0)
+        for s in scripts:
+            # Check curly braces
+            self.assertEqual(s.count('{'), s.count('}'), "Mismatched curly braces in script!")
+            # Check brackets
+            self.assertEqual(s.count('['), s.count(']'), "Mismatched square brackets in script!")
+
+    def test_api_endpoints_get_and_head(self):
+        """Verifies GET and HEAD methods for web routes and API health."""
+        # 1. Root index
+        r_head = client.head("/")
+        self.assertEqual(r_head.status_code, 200)
+        r_get = client.get("/")
+        self.assertEqual(r_get.status_code, 200)
+        self.assertIn("<title>", r_get.text)
+
+        # 2. Help page
+        r_help_head = client.head("/help")
+        self.assertEqual(r_help_head.status_code, 200)
+        r_help_get = client.get("/help")
+        self.assertEqual(r_help_get.status_code, 200)
+
+        # 3. Spots list
+        r_spots = client.get("/api/spots")
+        self.assertEqual(r_spots.status_code, 200)
+        spots = r_spots.json()
+        self.assertIsInstance(spots, list)
+        self.assertGreater(len(spots), 5)
+
+        # 4. Water level
+        r_water = client.get("/api/water-level")
+        self.assertEqual(r_water.status_code, 200)
+        water_data = r_water.json()
+        self.assertIn("level_m", water_data)
+
+    def test_chart_generator_generates_valid_png(self):
+        """Ensures generate_forecast_chart produces a valid binary PNG with signature."""
+        mock_forecast = [
+            {
+                "target_time": "2026-10-14T12:00",
+                "models": {
+                    "ecmwf_ifs025": {"wind_speed": 5.0, "wind_gust": 7.0, "wind_dir": 180.0},
+                    "gfs_seamless": {"wind_speed": 6.0, "wind_gust": 8.0, "wind_dir": 190.0}
+                },
+                "consensus": {
+                    "wind_speed": 5.5,
+                    "wind_gust": 7.5,
+                    "wind_dir": 185.0,
+                    "wind_dir_compass": "Ю",
+                    "agreement": "high"
+                }
+            },
+            {
+                "target_time": "2026-10-14T15:00",
+                "models": {
+                    "ecmwf_ifs025": {"wind_speed": 6.0, "wind_gust": 8.5, "wind_dir": 190.0},
+                    "gfs_seamless": {"wind_speed": 7.0, "wind_gust": 9.5, "wind_dir": 200.0}
+                },
+                "consensus": {
+                    "wind_speed": 6.5,
+                    "wind_gust": 9.0,
+                    "wind_dir": 195.0,
+                    "wind_dir_compass": "ЮЮЗ",
+                    "agreement": "high"
+                }
+            }
+        ]
+        png_bytes = generate_forecast_chart("Поляна", mock_forecast, hours=24)
+        self.assertIsInstance(png_bytes, bytes)
+        self.assertGreater(len(png_bytes), 1000)
+        # Check standard PNG header signature: \x89PNG\r\n\x1a\n
+        self.assertTrue(png_bytes.startswith(b'\x89PNG\r\n\x1a\n'))
+
+    def test_shore_safety_logic(self):
+        """Tests shore safety calculations for various wind and coastline angles."""
+        # Shore facing South (180°), Wind from South (180°) -> Onshore (direct to shore)
+        onshore = evaluate_shore_safety(180.0, 180.0)
+        self.assertEqual(onshore["type"], "onshore")
+
+        # Shore facing South (180°), Wind from North (0°) -> Offshore (danger)
+        offshore = evaluate_shore_safety(0.0, 180.0)
+        self.assertEqual(offshore["type"], "offshore")
+        self.assertEqual(offshore["safety"], "danger")
+
+        # Shore facing South (180°), Wind from West (270°) -> Sideshore (ideal)
+        sideshore = evaluate_shore_safety(270.0, 180.0)
+        self.assertEqual(sideshore["type"], "sideshore")
+        self.assertEqual(sideshore["safety"], "ideal")
+
+if __name__ == "__main__":
+    unittest.main()

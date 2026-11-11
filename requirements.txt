@@ -1,0 +1,8 @@
+fastapi>=0.110.0
+uvicorn>=0.28.0
+apscheduler>=3.10.4
+matplotlib>=3.8.0
+numpy>=1.26.0
+vk_api>=11.9.9
+requests>=2.31.0
+python-dotenv>=1.0.0

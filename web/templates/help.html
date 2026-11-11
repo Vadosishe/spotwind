@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Справка райдера · SpotChecker (Рыбинка)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans antialiased">
+
+  <!-- Header -->
+  <header class="border-b border-slate-800 bg-slate-900/90 backdrop-blur sticky top-0 z-50">
+    <div class="max-w-4xl mx-auto px-4 h-14 flex items-center justify-between">
+      <a href="/" class="flex items-center space-x-2 text-slate-300 hover:text-white transition">
+        <i class="fa-solid fa-arrow-left text-sky-400"></i>
+        <span class="font-bold text-sm sm:text-base">Назад к дашборду</span>
+      </a>
+      <div class="flex items-center space-x-2">
+        <span class="text-lg text-sky-400"><i class="fa-solid fa-wind"></i></span>
+        <span class="font-extrabold text-base tracking-tight text-white">Spot<span class="text-sky-400">Checker</span></span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Content -->
+  <main class="max-w-4xl mx-auto px-4 py-8 space-y-8">
+
+    <!-- Title Banner -->
+    <div class="bg-gradient-to-br from-slate-900 via-slate-900 to-sky-950/40 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-xl">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-950 border border-sky-800 text-sky-400 text-xs font-semibold mb-4">
+        <i class="fa-solid fa-book-open"></i> Официальная база знаний и инструкция
+      </div>
+      <h1 class="text-2xl sm:text-3xl font-black text-white tracking-tight leading-tight">
+        SpotChecker: Мониторинг и прогноз ветра для Рыбинского водохранилища и Череповца
+      </h1>
+      <p class="text-slate-300 text-xs sm:text-sm mt-3 leading-relaxed">
+        Сервис разработан специально для кайтсёрферов, вингфойлеров и виндсёрферов. Обычные городские погодные сайты занижают ветер в 2–3 раза из-за высотной застройки. SpotChecker собирает реальные замеры с физических анемометров на воде, рассчитывает ансамбль 4 мировых метеомоделей и помогает выбрать лучший безопасный спот.
+      </p>
+    </div>
+
+    <!-- Section: 4 Models + Red & Blue Windy -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+      <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-network-wired text-sky-400"></i> 4 метеомодели: «Красный» и «Синий» Windy
+      </h2>
+      <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+        Ни одна модель в мире не идеальна, поэтому SpotChecker считает консенсус сразу по 4 независимым суперкомпьютерным центрам:
+      </p>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1 text-xs">
+        <div class="bg-slate-950/80 p-4 rounded-xl border border-sky-900/50">
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-bold text-white flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-red-500"></span> 🔴 Красный Windy (ECMWF IFS)
+            </span>
+            <span class="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">Европа</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed">
+            Золотой эталон мировой гидродинамики (основа сайта Windy.com). Самый точный прогноз градиентного ветра на открытой воде на 24–72 часа.
+          </p>
+        </div>
+
+        <div class="bg-slate-950/80 p-4 rounded-xl border border-blue-900/50">
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-bold text-white flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span> 🔵 Синий Windy (GFS & ICON)
+            </span>
+            <span class="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded">США / ФРГ</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed">
+            Американская глобальная модель GFS (NOAA) и немецкая высокоточная ICON (DWD). Модели, лежащие в основе приложения Windy.app. Отлично видят приход фронтов и долгосрочные окна.
+          </p>
+        </div>
+
+        <div class="bg-slate-950/80 p-4 rounded-xl border border-purple-900/50">
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-bold text-white flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-purple-500"></span> 🤖 AIFS (ИИ-нейросеть)
+            </span>
+            <span class="text-[10px] bg-purple-950 text-purple-300 px-2 py-0.5 rounded border border-purple-800">Нейросеть ECMWF</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed">
+            Нейросетевая модель глубокого обучения от Европейского центра. Мгновенно улавливает смещение циклонов и переломы ветра без классических вычислительных задержек.
+          </p>
+        </div>
+
+        <div class="bg-slate-950/80 p-4 rounded-xl border border-emerald-900/50">
+          <div class="flex items-center justify-between mb-2">
+            <span class="font-bold text-white flex items-center gap-1.5">
+              <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span> ⚡ Консенсус моделей
+            </span>
+            <span class="text-[10px] bg-emerald-950 text-emerald-300 px-2 py-0.5 rounded border border-emerald-800">Ансамбль</span>
+          </div>
+          <p class="text-slate-300 leading-relaxed">
+            Средневзвешенный расчет силы ветра и порывов. Если все 4 модели показывают одинаковые цифры — уверенность в прогнозе 100%. Если они спорят — бот предупреждает о расхождении.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section: Physical Station 1chip -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+      <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-tower-broadcast text-cyan-400"></i> Физические датчики на воде (1chip.ru)
+      </h2>
+      <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+        В систему интегрированы 2 автономные метеостанции на урезе воды, передающие реальные замеры каждые 5 минут:
+      </p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
+          <div class="font-bold text-white text-sm flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> 📡 Поляна (Мякса) — ст. 1
+          </div>
+          <p class="text-slate-300">Северный берег Рыбинского вдхр. (Череповец). Высота мачты над урезом воды, чистый разгон южных и западных румбов.</p>
+        </div>
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
+          <div class="font-bold text-white text-sm flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> 📡 Рыбинск (Переборы / Колокша) — ст. 2
+          </div>
+          <p class="text-slate-300">Южный сектор Рыбинского вдхр. / Горьковское вдхр. (Ярославская обл.). Точный замер низового волжского ветра.</p>
+        </div>
+      </div>
+      <ul class="text-xs sm:text-sm text-slate-300 space-y-1.5 list-disc list-inside bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
+        <li><b>Ветер (м/с):</b> скользящее среднее за 2–10 минут.</li>
+        <li><b>Порывы:</b> пиковые всплески за интервал замера.</li>
+        <li><b>Флюгер:</b> точный угол направления ветра (градусы и румб).</li>
+        <li><b>Контроль свежести:</b> если станция молчит более 30 минут, замер помечается как архивный.</li>
+      </ul>
+    </div>
+
+    <!-- Section: 19 Water Spots -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+      <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-water text-sky-400"></i> Каталог 19 водных спотов региона
+      </h2>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
+          <div class="font-bold text-white text-sm text-sky-400">🌊 Рыбинское водохранилище (Север / Череповец):</div>
+          <div>• <b>Поляна (Мякса)</b> 📡 — базовый спот (есть датчик 1chip!)</div>
+          <div>• <b>Костяевка</b> — широкий песчаный разгон под Ю, ЮЗ, З</div>
+          <div>• <b>Федорково</b> — плотный ровный ветер при ЮЮЗ, ЮЗ, З</div>
+          <div>• <b>Вичелово</b> — пляж, удобный песчаный заход</div>
+          <div>• <b>Городище</b> — каталка под западные направления</div>
+          <div>• <b>Рослятино</b> — открытая акватория водохранилища</div>
+          <div>• <b>Мякса (Дамба / Пляж)</b> — северные и северо-западные румбы</div>
+        </div>
+
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
+          <div class="font-bold text-white text-sm text-sky-400">⛵ Шексна, Белое и Кубенское:</div>
+          <div>• <b>Шексна Город / Лодочная</b> — городская акватория Шексны</div>
+          <div>• <b>Шексна Копань</b> — Шекснинское водохранилище</div>
+          <div>• <b>Торово</b> — река Шексна под Череповцом</div>
+          <div>• <b>Белозерск</b> — Белое озеро (огромная волна)</div>
+          <div>• <b>Липин Бор</b> — северный песчаный берег Белого озера</div>
+          <div>• <b>Кубенское (Пески / Новое)</b> — идеальный песок, мелководье</div>
+          <div>• <b>Кубенское (Коробово)</b> — южная часть Кубенского озера</div>
+        </div>
+
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5 sm:col-span-2">
+          <div class="font-bold text-white text-sm text-amber-400">📍 Ярославская область (Рыбинск & Волга):</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+            <div>• <b>Рыбинск (Переборы)</b> 📡 — станция 1chip, коса, открытая вода</div>
+            <div>• <b>Рыбинск (Каменники)</b> — мыс, отличный разгон под С, СЗ, З</div>
+            <div>• <b>Рыбинск (Колокша)</b> — широкая речная акватория Волги</div>
+            <div>• <b>Волга (Красный Профинтерн)</b> — живописная Волга под Ярославлем</div>
+            <div>• <b>Волга (Диево-Городище)</b> — коса на слиянии Волги и Шиголости</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section: VK Bot Slash Commands -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+      <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-brands fa-vk text-sky-400"></i> Команды VK-бота (@club241288987)
+      </h2>
+      <p class="text-xs text-slate-300">
+        Бот оптимизирован для совместного использования: в беседах райдеров он соблюдает строгий <b>антиспам-режим</b> (не засоряет чат клавиатурами и не реагирует на обычные сообщения), а в личных сообщениях доступно интерактивное меню с кнопками и настройкой алертов.
+      </p>
+
+      <div class="overflow-x-auto rounded-xl border border-slate-800">
+        <table class="w-full text-left text-xs text-slate-300">
+          <thead class="bg-slate-950 text-slate-400 uppercase text-[11px] border-b border-slate-800">
+            <tr>
+              <th class="py-2.5 px-3">Команда</th>
+              <th class="py-2.5 px-3">Где работает</th>
+              <th class="py-2.5 px-3">Что делает</th>
+              <th class="py-2.5 px-3">Пример</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/60 bg-slate-950/40 font-mono text-[11px]">
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/ветер [спот]</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Ветер с датчика 1chip + 4 модели + кнопка Яндекс.Карт</td>
+              <td class="py-2.5 px-3 text-slate-400">/ветер поляна</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/прогноз [спот]</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">График Retina + консенсус Красного и Синего Windy</td>
+              <td class="py-2.5 px-3 text-slate-400">/прогноз федорково</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/датчик [спот]</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Детальный график датчика 1chip (поляна / рыбинск) за 14-24 ч</td>
+              <td class="py-2.5 px-3 text-slate-400">/датчик поляна 24</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/все</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Экспресс-сводка по 4 главным спотам (Поляна, Костяевка, Мякса, Шексна)</td>
+              <td class="py-2.5 px-3 text-slate-400">/все</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/споты</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Каталог 19 спотов с прямыми ссылками на Яндекс.Карты и кнопками</td>
+              <td class="py-2.5 px-3 text-slate-400">/споты</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/сравнить</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Рейтинг спотов региона и ТОП-5 лучших для катания прямо сейчас</td>
+              <td class="py-2.5 px-3 text-slate-400">/сравнить</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/сводка</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Главный вердикт дня: статус каталки, катабельное окно, снаряга</td>
+              <td class="py-2.5 px-3 text-slate-400">/сводка</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/радар</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Ссылка на доплеровский радар ДМРЛ Гидрометцентра + тучи</td>
+              <td class="py-2.5 px-3 text-slate-400">/радар</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/снаряга [вес]</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Расчет площади кайта, винга и паруса под ваш вес (кг)</td>
+              <td class="py-2.5 px-3 text-slate-400">/снаряга 85</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-sky-400">/помощь</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Справка по командам (в беседах краткая, в ЛС подробная)</td>
+              <td class="py-2.5 px-3 text-slate-400">/помощь</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-amber-400">/подписка [спот] [порог]</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 Только ЛС</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Пошаговый мастер или быстрая настройка личных алертов о ветре</td>
+              <td class="py-2.5 px-3 text-slate-400">/подписка поляна 7</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-amber-400">/моя_подписка</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 Только ЛС</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Просмотр списка ваших активных спотов и порогов ветра</td>
+              <td class="py-2.5 px-3 text-slate-400">/моя_подписка</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-amber-400">/отписка [спот]</td>
+              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 Только ЛС</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Удаление персональных подписок (одного спота или всех)</td>
+              <td class="py-2.5 px-3 text-slate-400">/отписка поляна</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Section: Safety Rules -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-3 shadow-sm text-xs sm:text-sm text-slate-300">
+      <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-shield-halved text-emerald-400"></i> Безопасность берега
+      </h2>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+        <div class="p-3 rounded-xl bg-emerald-950/40 border border-emerald-800/60">
+          <div class="font-bold text-emerald-400 text-xs mb-1">🟢 Прижим / Под углом (Side-on)</div>
+          <p class="text-xs text-slate-300">Самое безопасное направление. Ветер прибивает райдера к берегу. Идеально для обучения и прыжков.</p>
+        </div>
+        <div class="p-3 rounded-xl bg-amber-950/40 border border-amber-800/60">
+          <div class="font-bold text-amber-400 text-xs mb-1">🟡 Вдоль берега (Side-shore)</div>
+          <p class="text-xs text-slate-300">Хорошие условия, но при поломке снаряжения вас будет сносить вдоль косы. Требуется уверенный возврат.</p>
+        </div>
+        <div class="p-3 rounded-xl bg-rose-950/40 border border-rose-800/60">
+          <div class="font-bold text-rose-400 text-xs mb-1">🔴 Отжим в море (Offshore)</div>
+          <p class="text-xs text-slate-300"><b>Категорически опасно!</b> Ветер дует от берега в открытое водохранилище. При потере доски или сдутии кайта унесет на десятки километров.</p>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <footer class="border-t border-slate-800 py-6 text-center text-xs text-slate-500">
+    SpotChecker &copy; 2026 · Рыбинское водохранилище & Череповец · Сообщество райдеров
+  </footer>
+
+</body>
+</html>
