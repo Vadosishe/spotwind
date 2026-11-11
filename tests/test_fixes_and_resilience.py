@@ -264,5 +264,29 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertIsNotNone(row_def)
         self.assertEqual(row_def["source"], "direct")
 
+    def test_spot_id_column_fresh_db_and_batch_insert(self):
+        """Verifies P1.1: clean init_db creates spot_id column and batch insert stores it."""
+        from db import init_db, save_station_readings_batch, get_connection
+        clean_dir = tempfile.mkdtemp()
+        clean_db_path = os.path.join(clean_dir, "clean_test.sqlite3")
+        with patch("config.DB_PATH", clean_db_path), patch("db.DB_PATH", clean_db_path):
+            init_db()
+            test_ts = int(time.time()) + 2000
+            readings = [{
+                "timestamp": test_ts,
+                "wind_avg": 6.0,
+                "wind_max": 8.0,
+                "wind_dir": 180.0
+            }]
+            inserted = save_station_readings_batch("0340", readings, spot_id="polyana")
+            self.assertEqual(inserted, 1)
+
+            conn = get_connection()
+            row = conn.execute("SELECT spot_id, station_id FROM station_readings WHERE timestamp=?", (test_ts,)).fetchone()
+            conn.close()
+            self.assertIsNotNone(row)
+            self.assertEqual(row["spot_id"], "polyana")
+            self.assertEqual(row["station_id"], "0340")
+
 if __name__ == "__main__":
     unittest.main()

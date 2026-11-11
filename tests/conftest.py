@@ -17,12 +17,3 @@ from db import init_db, get_connection
 @pytest.fixture(autouse=True, scope="session")
 def setup_test_db():
     init_db()
-    # Ensure spot_id exists for existing tests before 1.1 migration is committed
-    conn = get_connection()
-    c = conn.cursor()
-    c.execute("PRAGMA table_info(station_readings);")
-    cols = [r[1] for r in c.fetchall()]
-    if "spot_id" not in cols:
-        c.execute("ALTER TABLE station_readings ADD COLUMN spot_id TEXT;")
-    conn.commit()
-    conn.close()

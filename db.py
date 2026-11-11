@@ -19,6 +19,7 @@ def init_db():
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS station_readings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            spot_id TEXT,
             station_id TEXT NOT NULL,
             timestamp INTEGER NOT NULL,
             wind_min REAL,
@@ -45,6 +46,11 @@ def init_db():
     if "source" not in existing_cols:
         try:
             cursor.execute("ALTER TABLE station_readings ADD COLUMN source TEXT DEFAULT 'direct';")
+        except Exception:
+            pass
+    if "spot_id" not in existing_cols:
+        try:
+            cursor.execute("ALTER TABLE station_readings ADD COLUMN spot_id TEXT;")
         except Exception:
             pass
 
