@@ -29,7 +29,7 @@ from services.water_level_service import fetch_water_level_online, get_water_lev
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("app")
 
-scheduler = BackgroundScheduler()
+scheduler = BackgroundScheduler(timezone="Europe/Moscow")
 
 def poll_stations_and_check_alerts():
     collect_all_stations()

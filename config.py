@@ -52,9 +52,10 @@ def get_default_spot() -> Dict[str, Any]:
             return s
     return spots[0] if spots else {}
 
-# Moscow Timezone (MSK = UTC+3)
+# Moscow Timezone (Europe/Moscow)
 import datetime
-MSK_TZ = datetime.timezone(datetime.timedelta(hours=3))
+import zoneinfo
+MSK_TZ = zoneinfo.ZoneInfo("Europe/Moscow")
 
 def get_msk_now() -> datetime.datetime:
     """Returns current Moscow time as naive datetime for seamless comparison with forecast target_time."""

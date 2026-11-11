@@ -8,7 +8,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from config import load_spots, get_spot_by_id
+from config import load_spots, get_spot_by_id, get_msk_now
 from db import get_latest_station_reading, get_station_history
 from services.forecast_service import update_spot_forecast, dir_to_compass
 from services.chart_generator import generate_forecast_chart
@@ -84,7 +84,8 @@ def check_evening_tomorrow_forecast(spot_id: str = "polyana"):
     if not spot:
         return
 
-    today_str = datetime.date.today().strftime("%Y-%m-%d")
+    today_date = get_msk_now().date()
+    today_str = today_date.strftime("%Y-%m-%d")
     last_date = LAST_EVENING_ALERTS.get(spot_id)
     if last_date == today_str:
         return
@@ -93,7 +94,7 @@ def check_evening_tomorrow_forecast(spot_id: str = "polyana"):
     if not f_data:
         return
 
-    tomorrow_str = (datetime.date.today() + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+    tomorrow_str = (today_date + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
     tomorrow_hours = [
         r for r in f_data 
         if r["target_time"].startswith(tomorrow_str) and 9 <= int(r["target_time"][11:13]) <= 19

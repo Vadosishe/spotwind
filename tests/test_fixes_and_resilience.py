@@ -39,6 +39,10 @@ class TestFixesAndResilience(unittest.TestCase):
 
     def test_msk_timezone_helpers(self):
         """Verify Moscow Time helpers for naive comparison and timestamp conversion."""
+        import zoneinfo
+        self.assertIsInstance(MSK_TZ, zoneinfo.ZoneInfo)
+        self.assertEqual(str(MSK_TZ), "Europe/Moscow")
+
         now_msk = get_msk_now()
         self.assertIsNone(now_msk.tzinfo)
 
@@ -46,6 +50,11 @@ class TestFixesAndResilience(unittest.TestCase):
         dt_msk = msk_from_timestamp(0)
         self.assertEqual(dt_msk.year, 1970)
         self.assertEqual(dt_msk.hour, 3)
+
+    def test_scheduler_timezone(self):
+        """Verify scheduler uses Europe/Moscow timezone."""
+        from app import scheduler
+        self.assertEqual(str(scheduler.timezone), "Europe/Moscow")
 
     def test_calm_metar_wind_min(self):
         """METAR 00000MPS (calm wind) must set wind_min <= wind_avg (0.0), not 0.5."""

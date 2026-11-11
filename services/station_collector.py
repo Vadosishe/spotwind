@@ -17,7 +17,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from db import save_station_readings_batch, get_max_station_timestamp, get_connection
-from config import load_spots, ONECHIP_PROXY, ONECHIP_USE_DYNAMIC_PROXY
+from config import load_spots, ONECHIP_PROXY, ONECHIP_USE_DYNAMIC_PROXY, MSK_TZ
 
 logger = logging.getLogger("station_collector")
 
@@ -147,8 +147,7 @@ def fetch_1chip_from_graph(station_id: str, last_timestamp: int = 0) -> List[Dic
                 yr = str(datetime.datetime.now().year)
             d_str = f"{day.zfill(2)}-{month.zfill(2)}-{yr}"
         dt = datetime.datetime.strptime(f"{d_str} {t_str}", "%d-%m-%Y %H:%M")
-        tz_msk = datetime.timezone(datetime.timedelta(hours=3))
-        dt_msk = dt.replace(tzinfo=tz_msk)
+        dt_msk = dt.replace(tzinfo=MSK_TZ)
         ts = int(dt_msk.timestamp())
         now_ts = int(time.time())
 
