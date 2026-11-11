@@ -330,6 +330,60 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         ]:
             self.assertIn(token, html)
 
+    def test_calibrate_ice_script_and_history_template(self):
+        """Verifies Step 7: ice_history.json template exists and calibrate_spot recovers optimal depth_mixed_m."""
+        import json
+        from scripts.calibrate_ice import calibrate_spot, simulate_freeze_date_phase_a, format_calibration_table
+
+        hist_path = BASE_DIR / "ice_history.json"
+        self.assertTrue(hist_path.exists())
+        with open(hist_path, "r", encoding="utf-8") as f:
+            hist_data = json.load(f)
+        self.assertIn("polyana", hist_data)
+
+        # Build synthetic ERA5 cooling season (wind=4.2 m/s keeps D_eff=depth_mixed_m on closed spot while allowing freeze < 5)
+        start_dt = datetime.datetime(2023, 8, 18, 0, 0)
+        rows = []
+        for h in range(110 * 24):
+            dt = start_dt + datetime.timedelta(hours=h)
+            day = h // 24
+            if day < 50:
+                t_air = 12.0
+                wind = 4.2
+            else:
+                t_air = -6.0
+                wind = 4.2
+            rows.append({
+                "time": dt.strftime("%Y-%m-%dT%H:00"),
+                "t_air": round(t_air, 2),
+                "wind": wind,
+                "cloud": 75.0,
+                "sw": 20.0,
+                "snowfall_cm": 0.0,
+                "rain_mm": 0.0,
+            })
+
+        spot = get_spot_by_id("polyana")
+        true_params = {**spot["ice"], "depth_mixed_m": 4.0}
+        true_freeze = simulate_freeze_date_phase_a(rows, true_params, 2023)
+        self.assertIsNotNone(true_freeze)
+        # Ensure grid points separate on freeze date
+        d1_freeze = simulate_freeze_date_phase_a(rows, {**spot["ice"], "depth_mixed_m": 1.0}, 2023)
+        self.assertNotEqual(d1_freeze, true_freeze)
+
+        res = calibrate_spot(
+            spot,
+            {"2023": true_freeze},
+            era5_fetcher=lambda lat, lon, yr: rows,
+            depth_grid=[1.0, 2.0, 4.0, 6.0],
+        )
+        self.assertIsNotNone(res)
+        self.assertEqual(res["best_depth_mixed_m"], 4.0)
+        self.assertEqual(res["mae_days"], 0.0)
+        table_txt = format_calibration_table(res)
+        self.assertIn("2023", table_txt)
+        self.assertIn(true_freeze, table_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

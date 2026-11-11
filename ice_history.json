@@ -1,0 +1,30 @@
+{
+  "_comment": "Заполните фактические даты ледостава по сезонам в формате YYYY-MM-DD (например, \"2023\": \"2023-11-28\"). Пустые значения игнорируются.",
+  "polyana": {
+    "2018": "",
+    "2019": "",
+    "2020": "",
+    "2021": "",
+    "2022": "",
+    "2023": "",
+    "2024": "",
+    "2025": ""
+  },
+  "vichelovo": {},
+  "gorodishhe": {},
+  "kostyaevka": {},
+  "myaksa": {},
+  "kostinskoe": {},
+  "sheksna_city": {},
+  "sheksna_reservoir": {},
+  "suda_mouth": {},
+  "rybinsk": {},
+  "fedorkovo": {},
+  "koprino": {},
+  "prusovo": {},
+  "velikoe_yakhrobol": {},
+  "kubenskoe": {},
+  "pleshcheevo": {},
+  "beloe": {},
+  "vytegra": {}
+}
