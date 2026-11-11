@@ -40,7 +40,7 @@ CACHE_DIR = Path("/tmp") if Path("/tmp").exists() else BASE_DIR / "cache"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 def fill_missing_direction(station_id: str, readings: List[Dict[str, Any]]):
-    """Fill missing wind_dir from airport METAR (ULWC) or previous station reading."""
+    """Fill missing wind_dir from airport METAR (ULWC) or mark as unknown (imputed=2)."""
     if not readings or all(r.get("wind_dir") is not None for r in readings):
         return
 
@@ -57,26 +57,18 @@ def fill_missing_direction(station_id: str, readings: List[Dict[str, Any]]):
         row = c.fetchone()
         if row and row[0] is not None:
             wdir = float(row[0])
-        else:
-            # 2. Try previous reading from this station
-            c.execute("""
-                SELECT wind_dir FROM station_readings 
-                WHERE station_id = ? AND wind_dir IS NOT NULL 
-                ORDER BY timestamp DESC LIMIT 1
-            """, (station_id,))
-            row2 = c.fetchone()
-            if row2 and row2[0] is not None:
-                wdir = float(row2[0])
-            else:
-                wdir = 210.0  # Default SW typical direction
         conn.close()
     except Exception as e:
         logger.warning(f"Error querying wind_dir for fallback: {e}")
-        wdir = 210.0
 
     for r in readings:
         if r.get("wind_dir") is None:
-            r["wind_dir"] = wdir
+            if wdir is not None:
+                r["wind_dir"] = wdir
+                r["dir_imputed"] = 1
+            else:
+                r["wind_dir"] = None
+                r["dir_imputed"] = 2
 
 def fetch_1chip_from_graph(station_id: str, last_timestamp: int = 0) -> List[Dict[str, Any]]:
     """

@@ -439,5 +439,57 @@ class TestFixesAndResilience(unittest.TestCase):
             self.assertIsInstance(rid, int)
             self.assertGreater(abs(rid), 0)
 
+    def test_imputed_wind_direction_handling(self):
+        """Verifies P1.7: tracks imputed direction (1 for airport, 2 for unknown) and suppresses false shore verdicts."""
+        from services.station_collector import fill_missing_direction
+        from services.vk_bot import format_current_reading_text
+
+        spot = {"name": "Поляна", "water_body": "Рыбинка", "shore_facing_deg": 180.0, "id": "polyana"}
+
+        # 1. Without ULWC in DB -> dir_imputed = 2, wind_dir = None
+        readings_no_metar = [{"wind_avg": 5.0, "wind_max": 7.0, "wind_dir": None}]
+        with patch("services.station_collector.get_connection") as mock_conn:
+            mock_cursor = MagicMock()
+            mock_cursor.fetchone.return_value = None
+            mock_conn.return_value.cursor.return_value = mock_cursor
+            fill_missing_direction("0340", readings_no_metar)
+            self.assertEqual(readings_no_metar[0]["dir_imputed"], 2)
+            self.assertIsNone(readings_no_metar[0]["wind_dir"])
+
+        # Check VK bot text for dir_imputed = 2
+        card_unknown = format_current_reading_text(spot, {
+            "timestamp": int(time.time()),
+            "wind_avg": 6.0,
+            "wind_max": 8.0,
+            "wind_dir": None,
+            "dir_imputed": 2
+        })
+        self.assertIn("неизвестно", card_unknown)
+        self.assertNotIn("Onshore", card_unknown)
+        self.assertNotIn("Offshore", card_unknown)
+
+        # 2. With ULWC in DB -> dir_imputed = 1, wind_dir = 140.0
+        readings_with_metar = [{"wind_avg": 5.0, "wind_max": 7.0, "wind_dir": None}]
+        with patch("services.station_collector.get_connection") as mock_conn:
+            mock_cursor = MagicMock()
+            mock_cursor.fetchone.return_value = (140.0,)
+            mock_conn.return_value.cursor.return_value = mock_cursor
+            fill_missing_direction("0340", readings_with_metar)
+            self.assertEqual(readings_with_metar[0]["dir_imputed"], 1)
+            self.assertEqual(readings_with_metar[0]["wind_dir"], 140.0)
+
+        # Check VK bot text for dir_imputed = 1
+        card_airport = format_current_reading_text(spot, {
+            "timestamp": int(time.time()),
+            "wind_avg": 6.0,
+            "wind_max": 8.0,
+            "wind_dir": 140.0,
+            "dir_imputed": 1
+        })
+        self.assertIn("по аэропорту", card_airport)
+        self.assertIn("вердикт берега скрыт", card_airport)
+        self.assertNotIn("Onshore", card_airport)
+        self.assertNotIn("Offshore", card_airport)
+
 if __name__ == "__main__":
     unittest.main()

@@ -874,13 +874,24 @@
           document.getElementById('liveGust').textContent = r.wind_max.toFixed(1);
           document.getElementById('liveMin').textContent = r.wind_min !== null ? r.wind_min.toFixed(1) : '-';
           
-          const deg = Math.round(r.wind_dir || 0);
-          document.getElementById('liveDirDeg').textContent = deg;
-          document.getElementById('liveArrow').style.transform = `rotate(${deg + 180}deg)`;
-
-          const val = Math.round(deg / 22.5);
-          const compassArr = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"];
-          document.getElementById('liveDirCompass').textContent = compassArr[val % 16];
+          if (r.dir_imputed === 1) {
+            const deg = Math.round(r.wind_dir || 0);
+            document.getElementById('liveDirDeg').textContent = deg;
+            document.getElementById('liveArrow').style.transform = `rotate(${deg + 180}deg)`;
+            const val = Math.round(deg / 22.5);
+            const compassArr = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"];
+            document.getElementById('liveDirCompass').textContent = `${compassArr[val % 16]} (аэропорт)`;
+          } else if (r.dir_imputed === 2 || r.wind_dir === null || r.wind_dir === undefined) {
+            document.getElementById('liveDirDeg').textContent = '—';
+            document.getElementById('liveDirCompass').textContent = 'неизвестно';
+          } else {
+            const deg = Math.round(r.wind_dir || 0);
+            document.getElementById('liveDirDeg').textContent = deg;
+            document.getElementById('liveArrow').style.transform = `rotate(${deg + 180}deg)`;
+            const val = Math.round(deg / 22.5);
+            const compassArr = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"];
+            document.getElementById('liveDirCompass').textContent = compassArr[val % 16];
+          }
 
           document.getElementById('liveTemp').textContent = r.temperature !== null ? (r.temperature > 0 ? `+${r.temperature.toFixed(1)}` : r.temperature.toFixed(1)) : '-';
           

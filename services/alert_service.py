@@ -46,7 +46,9 @@ def check_live_wind_spike(spot_id: str = "polyana"):
     now_ts = reading["timestamp"]
     avg_s = reading["wind_avg"]
     max_g = reading["wind_max"]
-    direction = int(reading["wind_dir"])
+    raw_dir = reading.get("wind_dir")
+    dir_imp = reading.get("dir_imputed", 0)
+    direction = int(raw_dir) if raw_dir is not None else None
 
     # Safety guard: reject physically anomalous readings
     if avg_s is None or max_g is None or avg_s < 0 or avg_s > 25.0 or max_g > 35.0 or avg_s > (max_g + 0.5):
@@ -65,13 +67,19 @@ def check_live_wind_spike(spot_id: str = "polyana"):
             if not record_alert(spot_id, "live", str(now_ts), now_ts):
                 return
             LAST_LIVE_ALERTS[spot_id] = now_ts
-            compass = dir_to_compass(direction)
+            if direction is not None:
+                compass = dir_to_compass(direction)
+                dir_str = f"{compass} ({direction}°)"
+                if dir_imp == 1:
+                    dir_str += " · направление по аэропорту"
+            else:
+                dir_str = "неизвестно"
             msg = (
                 f"🚨 РАЗДУЛО НА СПОТЕ · {spot['name'].upper()}!\n\n"
                 f"Метеостанция 1chip зафиксировала включение ветра:\n"
                 f"💨 Средний: {avg_s:.1f} м/с\n"
                 f"💥 Порывы: {max_g:.1f} м/с\n"
-                f"🧭 Направление: {compass} ({direction}°)\n\n"
+                f"🧭 Направление: {dir_str}\n\n"
                 f"Кто свободен — собираем снарягу! 🏄‍♂️"
             )
             logger.info(f"Triggering LIVE WIND SPIKE alert for {spot_id} ({avg_s:.1f} m/s)!")

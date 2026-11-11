@@ -26,10 +26,11 @@ def init_db():
             wind_min REAL,
             wind_avg REAL NOT NULL,
             wind_max REAL NOT NULL,
-            wind_dir REAL NOT NULL,
+            wind_dir REAL,
             temperature REAL,
             humidity REAL,
             source TEXT DEFAULT 'direct',
+            dir_imputed INTEGER DEFAULT 0,
             created_at INTEGER DEFAULT (strftime('%s', 'now')),
             UNIQUE(station_id, timestamp)
         );
@@ -52,6 +53,11 @@ def init_db():
     if "spot_id" not in existing_cols:
         try:
             cursor.execute("ALTER TABLE station_readings ADD COLUMN spot_id TEXT;")
+        except Exception:
+            pass
+    if "dir_imputed" not in existing_cols:
+        try:
+            cursor.execute("ALTER TABLE station_readings ADD COLUMN dir_imputed INTEGER DEFAULT 0;")
         except Exception:
             pass
 
@@ -203,10 +209,15 @@ def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]],
                 continue
 
             rec_source = r.get("source") or source or "direct"
+            dir_imp = int(r.get("dir_imputed", 0))
+            if r.get("wind_dir") is None and dir_imp == 0:
+                dir_imp = 2
+            w_dir_val = float(r["wind_dir"]) if r.get("wind_dir") is not None else 0.0
+
             cursor.execute("""
                 INSERT OR IGNORE INTO station_readings 
-                (spot_id, station_id, timestamp, wind_min, wind_avg, wind_max, wind_dir, temperature, humidity, source)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (spot_id, station_id, timestamp, wind_min, wind_avg, wind_max, wind_dir, temperature, humidity, source, dir_imputed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 spot_id,
                 station_id,
@@ -214,10 +225,11 @@ def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]],
                 w_min,
                 w_avg,
                 w_max,
-                float(r["wind_dir"]),
+                w_dir_val,
                 float(r["temperature"]) if r.get("temperature") is not None else None,
                 float(r["humidity"]) if r.get("humidity") is not None else None,
-                rec_source
+                rec_source,
+                dir_imp
             ))
             if cursor.rowcount > 0:
                 inserted += 1
@@ -252,6 +264,8 @@ def get_latest_station_reading(spot_id: str) -> Optional[Dict[str, Any]]:
         res["age_seconds"] = age_seconds
         res["stale_minutes"] = age_seconds // 60
         res["is_stale"] = age_seconds > 1800  # Stale if older than 30 minutes
+        if res.get("dir_imputed") == 2:
+            res["wind_dir"] = None
         return res
     return None
 

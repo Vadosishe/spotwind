@@ -313,15 +313,27 @@ def format_current_reading_text(spot: dict, reading: Optional[dict]) -> str:
         avg_s = reading["wind_avg"]
         max_g = reading["wind_max"]
         min_s = reading.get("wind_min", 0.0)
-        direction = int(reading["wind_dir"])
+        direction = int(reading["wind_dir"]) if reading.get("wind_dir") is not None else None
+        dir_imp = reading.get("dir_imputed", 0)
         temp = reading.get("temperature")
-        val = int((direction / 22.5) + 0.5)
-        compass = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"][val % 16]
-        shore = evaluate_shore_safety(direction, spot.get("shore_facing_deg"))
 
         lines.append(f"📡 1chip · {t_str} МСК:")
         lines.append(f"• Ветер: {avg_s:.1f} м/с (порывы {max_g:.1f}, мин {min_s:.1f})")
-        lines.append(f"• Направление: {compass} {direction}° · {shore['label']}")
+
+        if dir_imp == 1 and direction is not None:
+            val = int((direction / 22.5) + 0.5)
+            compass = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"][val % 16]
+            lines.append(f"• Направление: {compass} {direction}° · направление по аэропорту (вердикт берега скрыт)")
+        elif dir_imp == 2 or direction is None:
+            lines.append("• Направление: неизвестно (вердикт берега скрыт)")
+        else:
+            val = int((direction / 22.5) + 0.5)
+            compass = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"][val % 16]
+            shore = evaluate_shore_safety(direction, spot.get("shore_facing_deg"))
+            lines.append(f"• Направление: {compass} {direction}° · {shore['label']}")
+            if shore.get('safety') in ['caution', 'danger']:
+                lines.append(f"⚠️ {shore['description']}")
+
         if temp is not None:
             has_sensor_temp = True
             felt = calculate_wind_chill(temp, avg_s)
@@ -330,8 +342,6 @@ def format_current_reading_text(spot: dict, reading: Optional[dict]) -> str:
             cloth = format_clothing_advice(temp, avg_s)
             if cloth:
                 lines.append(f"• {cloth}")
-        if shore.get('safety') in ['caution', 'danger']:
-            lines.append(f"⚠️ {shore['description']}")
     else:
         if reading:
             stale_min = reading.get("stale_minutes", 0)
@@ -413,8 +423,11 @@ def format_core_spots_summary() -> str:
             else:
                 spd, gst, wdir, src = 0.0, 0.0, 0.0, "нет данных"
 
-        val = int((wdir / 22.5) + 0.5)
-        compass = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"][val % 16]
+        if wdir is not None:
+            val = int((wdir / 22.5) + 0.5)
+            compass = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"][val % 16]
+        else:
+            compass = "неопред."
 
         if spd >= 6.5:
             icon = "🟢"
