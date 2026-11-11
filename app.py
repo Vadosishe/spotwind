@@ -102,9 +102,9 @@ def push_station_readings(payload: dict, x_internal_token: str = Header(default=
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=["https://wind.cross-roads.pro"],
+    allow_credentials=False,
+    allow_methods=["GET", "HEAD"],
     allow_headers=["*"],
 )
 
