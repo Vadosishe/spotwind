@@ -142,6 +142,109 @@ def fetch_spot_forecast(lat: float, lon: float) -> Optional[Dict[str, Any]]:
             logger.error(f"Failed to fetch forecast from Open-Meteo for {lat},{lon}: {e}")
     return None
 
+def _calculate_consensus(
+    models: Dict[str, Dict[str, Any]],
+    shore_facing_deg: Optional[float] = None,
+    prev_speed: Optional[float] = None,
+    prev_dir: Optional[float] = None
+) -> Optional[Dict[str, Any]]:
+    """Calculates unified consensus across active weather models for an hour."""
+    speeds = [m["wind_speed"] for m in models.values() if m.get("wind_speed") is not None]
+    if not speeds:
+        return None
+
+    gusts = [m["wind_gust"] for m in models.values() if m.get("wind_gust") is not None]
+    dirs = [m["wind_dir"] for m in models.values() if m.get("wind_dir") is not None]
+    temps = [m["temperature"] for m in models.values() if m.get("temperature") is not None]
+    precips = [m.get("precipitation", 0.0) for m in models.values() if m.get("precipitation") is not None]
+    w_codes = [m.get("weather_code", 0) for m in models.values() if m.get("weather_code") is not None]
+
+    avg_speed = sum(speeds) / len(speeds)
+    max_gust = max(gusts) if gusts else avg_speed
+    mean_dir = circular_mean_direction(dirs)
+    spread = max(speeds) - min(speeds)
+
+    avg_precip = round(sum(precips) / len(precips), 2) if precips else 0.0
+    primary_w_code = max(set(w_codes), key=w_codes.count) if w_codes else 0
+
+    is_squall_risk = False
+    squall_label = None
+    if (avg_precip >= 0.8 or primary_w_code in [80, 81, 82, 95, 96, 99]) and (max_gust - avg_speed >= 3.2 or max_gust >= 10.0):
+        is_squall_risk = True
+        if primary_w_code in [95, 96, 99]:
+            squall_label = "Грозовой фронт («кирпич»)"
+        else:
+            squall_label = "Ливневый шквал (туча)"
+
+    if spread < 1.5:
+        agreement = "high"
+        agreement_color = "#10b981"
+        agreement_label = "Модели согласны"
+    elif spread <= 3.0:
+        agreement = "medium"
+        agreement_color = "#f59e0b"
+        agreement_label = "Умеренные расхождения"
+    else:
+        agreement = "low"
+        agreement_color = "#ef4444"
+        agreement_label = "Высокий разброс моделей"
+
+    is_zakison = False
+    if prev_speed is not None and (prev_speed - avg_speed) >= 3.0:
+        is_zakison = True
+
+    is_shift = False
+    if prev_dir is not None:
+        diff = abs(mean_dir - prev_dir)
+        if diff > 180:
+            diff = 360 - diff
+        if diff >= 45.0:
+            is_shift = True
+
+    mean_temp = round(sum(temps)/len(temps), 1) if temps else None
+    quality = calculate_wind_quality(avg_speed, max_gust)
+    shore_safety = evaluate_shore_safety(mean_dir, shore_facing_deg)
+    chill_temp = calculate_wind_chill(mean_temp, avg_speed)
+    min_wind = max(0.5, round(2 * avg_speed - max_gust, 1))
+
+    return {
+        "wind_speed": round(avg_speed, 1),
+        "wind_gust": round(max_gust, 1),
+        "wind_min": min_wind,
+        "wind_dir": round(mean_dir, 0),
+        "wind_dir_compass": dir_to_compass(mean_dir),
+        "speed_spread": round(spread, 1),
+        "agreement": agreement,
+        "agreement_color": agreement_color,
+        "agreement_label": agreement_label,
+        "is_zakison": is_zakison,
+        "is_shift": is_shift,
+        "wind_quality": quality,
+        "shore_safety": shore_safety,
+        "temperature": mean_temp,
+        "wind_chill": chill_temp,
+        "precipitation": avg_precip,
+        "weather_code": primary_w_code,
+        "squall_risk": is_squall_risk,
+        "squall_label": squall_label
+    }
+
+def _build_hour(
+    t_str: str,
+    models: Dict[str, Dict[str, Any]],
+    shore_facing_deg: Optional[float] = None,
+    prev_speed: Optional[float] = None,
+    prev_dir: Optional[float] = None
+) -> Optional[Dict[str, Any]]:
+    consensus = _calculate_consensus(models, shore_facing_deg=shore_facing_deg, prev_speed=prev_speed, prev_dir=prev_dir)
+    if not consensus:
+        return None
+    return {
+        "target_time": t_str,
+        "models": models,
+        "consensus": consensus
+    }
+
 def process_forecast_data(raw_data: Dict[str, Any], shore_facing_deg: Optional[float] = None) -> List[Dict[str, Any]]:
     hourly = raw_data.get("hourly", {})
     times = hourly.get("time", [])
@@ -154,13 +257,6 @@ def process_forecast_data(raw_data: Dict[str, Any], shore_facing_deg: Optional[f
 
     for i, t_str in enumerate(times):
         models = {}
-        speeds = []
-        gusts = []
-        dirs = []
-        temps = []
-        precips = []
-        w_codes = []
-
         for m_key, m_label in MODEL_NAMES.items():
             sp_key = f"wind_speed_10m_{m_key}"
             gu_key = f"wind_gusts_10m_{m_key}"
@@ -169,12 +265,19 @@ def process_forecast_data(raw_data: Dict[str, Any], shore_facing_deg: Optional[f
             pr_key = f"precipitation_{m_key}"
             wc_key = f"weather_code_{m_key}"
 
-            sp = hourly.get(sp_key, [None])[i]
-            gu = hourly.get(gu_key, [None])[i]
-            di = hourly.get(di_key, [None])[i]
-            te = hourly.get(te_key, [None])[i]
-            pr = hourly.get(pr_key, [None])[i]
-            wc = hourly.get(wc_key, [None])[i]
+            sp_arr = hourly.get(sp_key)
+            gu_arr = hourly.get(gu_key)
+            di_arr = hourly.get(di_key)
+            te_arr = hourly.get(te_key)
+            pr_arr = hourly.get(pr_key)
+            wc_arr = hourly.get(wc_key)
+
+            sp = sp_arr[i] if isinstance(sp_arr, list) and i < len(sp_arr) else None
+            gu = gu_arr[i] if isinstance(gu_arr, list) and i < len(gu_arr) else None
+            di = di_arr[i] if isinstance(di_arr, list) and i < len(di_arr) else None
+            te = te_arr[i] if isinstance(te_arr, list) and i < len(te_arr) else None
+            pr = pr_arr[i] if isinstance(pr_arr, list) and i < len(pr_arr) else None
+            wc = wc_arr[i] if isinstance(wc_arr, list) and i < len(wc_arr) else None
 
             if sp is not None:
                 models[m_key] = {
@@ -187,101 +290,12 @@ def process_forecast_data(raw_data: Dict[str, Any], shore_facing_deg: Optional[f
                     "precipitation": float(pr) if pr is not None else 0.0,
                     "weather_code": int(wc) if wc is not None else 0
                 }
-                speeds.append(float(sp))
-                if gu is not None:
-                    gusts.append(float(gu))
-                if di is not None:
-                    dirs.append(float(di))
-                if te is not None:
-                    temps.append(float(te))
-                if pr is not None:
-                    precips.append(float(pr))
-                if wc is not None:
-                    w_codes.append(int(wc))
 
-        if not speeds:
-            continue
-
-        avg_speed = sum(speeds) / len(speeds)
-        max_gust = max(gusts) if gusts else avg_speed
-        mean_dir = circular_mean_direction(dirs)
-        spread = max(speeds) - min(speeds)
-
-        avg_precip = round(sum(precips) / len(precips), 2) if precips else 0.0
-        primary_w_code = max(set(w_codes), key=w_codes.count) if w_codes else 0
-
-        # Cloud front / Squall detection ("прилетит кирпич")
-        # Triggered by convective weather (rain/thunderstorms) combined with significant gusts
-        is_squall_risk = False
-        squall_label = None
-        if (avg_precip >= 0.8 or primary_w_code in [80, 81, 82, 95, 96, 99]) and (max_gust - avg_speed >= 3.2 or max_gust >= 10.0):
-            is_squall_risk = True
-            if primary_w_code in [95, 96, 99]:
-                squall_label = "Грозовой фронт («кирпич»)"
-            else:
-                squall_label = "Ливневый шквал (туча)"
-
-        if spread < 1.5:
-            agreement = "high"
-            agreement_color = "#10b981"
-            agreement_label = "Модели согласны"
-        elif spread <= 3.0:
-            agreement = "medium"
-            agreement_color = "#f59e0b"
-            agreement_label = "Умеренные расхождения"
-        else:
-            agreement = "low"
-            agreement_color = "#ef4444"
-            agreement_label = "Высокий разброс моделей"
-
-        is_zakison = False
-        if prev_speed is not None and (prev_speed - avg_speed) >= 3.0:
-            is_zakison = True
-
-        is_shift = False
-        if prev_dir is not None:
-            diff = abs(mean_dir - prev_dir)
-            if diff > 180:
-                diff = 360 - diff
-            if diff >= 45.0:
-                is_shift = True
-
-        prev_speed = avg_speed
-        prev_dir = mean_dir
-
-        mean_temp = round(sum(temps)/len(temps), 1) if temps else None
-        quality = calculate_wind_quality(avg_speed, max_gust)
-        shore_safety = evaluate_shore_safety(mean_dir, shore_facing_deg)
-        chill_temp = calculate_wind_chill(mean_temp, avg_speed)
-
-        # Physical minimum wind estimate
-        min_wind = max(0.5, round(2 * avg_speed - max_gust, 1))
-
-        result.append({
-            "target_time": t_str,
-            "models": models,
-            "consensus": {
-                "wind_speed": round(avg_speed, 1),
-                "wind_gust": round(max_gust, 1),
-                "wind_min": min_wind,
-                "wind_dir": round(mean_dir, 0),
-                "wind_dir_compass": dir_to_compass(mean_dir),
-                "speed_spread": round(spread, 1),
-                "agreement": agreement,
-                "agreement_color": agreement_color,
-                "agreement_label": agreement_label,
-                "is_zakison": is_zakison,
-                "is_shift": is_shift,
-                "wind_quality": quality,
-                "shore_safety": shore_safety,
-                "temperature": mean_temp,
-                "wind_chill": chill_temp,
-                "precipitation": avg_precip,
-                "weather_code": primary_w_code,
-                "squall_risk": is_squall_risk,
-                "squall_label": squall_label
-            }
-        })
+        hour_data = _build_hour(t_str, models, shore_facing_deg=shore_facing_deg, prev_speed=prev_speed, prev_dir=prev_dir)
+        if hour_data:
+            result.append(hour_data)
+            prev_speed = hour_data["consensus"]["wind_speed"]
+            prev_dir = hour_data["consensus"]["wind_dir"]
 
     return result
 
@@ -304,12 +318,6 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
     for t_str in sorted_times:
         time_models = by_time[t_str]
         models = {}
-        speeds = []
-        gusts = []
-        dirs = []
-        temps = []
-        precips = []
-        w_codes = []
 
         for m_key, m_label in MODEL_NAMES.items():
             if m_key in time_models:
@@ -332,98 +340,12 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
                         "precipitation": float(pr) if pr is not None else 0.0,
                         "weather_code": int(wc) if wc is not None else 0
                     }
-                    speeds.append(float(sp))
-                    if gu is not None:
-                        gusts.append(float(gu))
-                    if di is not None:
-                        dirs.append(float(di))
-                    if te is not None:
-                        temps.append(float(te))
-                    if pr is not None:
-                        precips.append(float(pr))
-                    if wc is not None:
-                        w_codes.append(int(wc))
 
-        if not speeds:
-            continue
-
-        avg_speed = sum(speeds) / len(speeds)
-        max_gust = max(gusts) if gusts else avg_speed
-        mean_dir = circular_mean_direction(dirs)
-        spread = max(speeds) - min(speeds)
-
-        if spread < 1.5:
-            agreement = "high"
-            agreement_color = "#10b981"
-            agreement_label = "Модели согласны"
-        elif spread <= 3.0:
-            agreement = "medium"
-            agreement_color = "#f59e0b"
-            agreement_label = "Умеренные расхождения"
-        else:
-            agreement = "low"
-            agreement_color = "#ef4444"
-            agreement_label = "Высокий разброс моделей"
-
-        is_zakison = False
-        if prev_speed is not None and (prev_speed - avg_speed) >= 3.0:
-            is_zakison = True
-
-        is_shift = False
-        if prev_dir is not None:
-            diff = abs(mean_dir - prev_dir)
-            if diff > 180:
-                diff = 360 - diff
-            if diff >= 45.0:
-                is_shift = True
-
-        prev_speed = avg_speed
-        prev_dir = mean_dir
-
-        mean_temp = round(sum(temps)/len(temps), 1) if temps else None
-        quality = calculate_wind_quality(avg_speed, max_gust)
-        shore_safety = evaluate_shore_safety(mean_dir, shore_facing_deg)
-        chill_temp = calculate_wind_chill(mean_temp, avg_speed)
-        min_wind = max(0.5, round(2 * avg_speed - max_gust, 1))
-
-        avg_precip = round(sum(precips) / len(precips), 2) if precips else 0.0
-        primary_w_code = max(set(w_codes), key=w_codes.count) if w_codes else 0
-
-        # Convective storm / Squall detection for fallback snapshots
-        is_squall_risk = False
-        squall_label = None
-        if (avg_precip >= 0.8 or primary_w_code in [80, 81, 82, 95, 96, 99]) and (max_gust - avg_speed >= 3.2 or max_gust >= 10.0):
-            is_squall_risk = True
-            if primary_w_code in [95, 96, 99]:
-                squall_label = "Грозовой фронт («кирпич»)"
-            else:
-                squall_label = "Ливневый шквал (туча)"
-
-        result.append({
-            "target_time": t_str,
-            "models": models,
-            "consensus": {
-                "wind_speed": round(avg_speed, 1),
-                "wind_gust": round(max_gust, 1),
-                "wind_min": min_wind,
-                "wind_dir": round(mean_dir, 0),
-                "wind_dir_compass": dir_to_compass(mean_dir),
-                "speed_spread": round(spread, 1),
-                "agreement": agreement,
-                "agreement_color": agreement_color,
-                "agreement_label": agreement_label,
-                "is_zakison": is_zakison,
-                "is_shift": is_shift,
-                "wind_quality": quality,
-                "shore_safety": shore_safety,
-                "temperature": mean_temp,
-                "wind_chill": chill_temp,
-                "precipitation": avg_precip,
-                "weather_code": primary_w_code,
-                "squall_risk": is_squall_risk,
-                "squall_label": squall_label
-            }
-        })
+        hour_data = _build_hour(t_str, models, shore_facing_deg=shore_facing_deg, prev_speed=prev_speed, prev_dir=prev_dir)
+        if hour_data:
+            result.append(hour_data)
+            prev_speed = hour_data["consensus"]["wind_speed"]
+            prev_dir = hour_data["consensus"]["wind_dir"]
 
     return result
 

@@ -601,5 +601,42 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertTrue(c["squall_risk"])
         self.assertIn("Грозовой", c["squall_label"])
 
+    def test_consensus_parity_live_vs_snapshots(self):
+        """Verifies P2.3: process_forecast_data and process_forecast_snapshots return identical consensus on equal input."""
+        from services.forecast_service import process_forecast_data, process_forecast_snapshots
+        raw_api = {
+            "hourly": {
+                "time": ["2026-11-15T12:00", "2026-11-15T13:00"],
+                "wind_speed_10m_ecmwf_ifs025": [7.5, 4.0],
+                "wind_gusts_10m_ecmwf_ifs025": [11.0, 6.0],
+                "wind_direction_10m_ecmwf_ifs025": [210.0, 270.0],
+                "temperature_2m_ecmwf_ifs025": [5.0, 4.5],
+                "precipitation_ecmwf_ifs025": [1.2, 0.0],
+                "weather_code_ecmwf_ifs025": [81, 3],
+
+                "wind_speed_10m_gfs_seamless": [8.5, 4.5],
+                "wind_gusts_10m_gfs_seamless": [12.0, 6.5],
+                "wind_direction_10m_gfs_seamless": [220.0, 280.0],
+                "temperature_2m_gfs_seamless": [6.0, 5.5],
+                "precipitation_gfs_seamless": [0.8, 0.0],
+                "weather_code_gfs_seamless": [80, 3],
+            }
+        }
+
+        snapshots = [
+            {"target_time": "2026-11-15T12:00", "model": "ecmwf_ifs025", "wind_speed": 7.5, "wind_gust": 11.0, "wind_dir": 210.0, "temperature": 5.0, "precipitation": 1.2, "weather_code": 81},
+            {"target_time": "2026-11-15T12:00", "model": "gfs_seamless", "wind_speed": 8.5, "wind_gust": 12.0, "wind_dir": 220.0, "temperature": 6.0, "precipitation": 0.8, "weather_code": 80},
+            {"target_time": "2026-11-15T13:00", "model": "ecmwf_ifs025", "wind_speed": 4.0, "wind_gust": 6.0, "wind_dir": 270.0, "temperature": 4.5, "precipitation": 0.0, "weather_code": 3},
+            {"target_time": "2026-11-15T13:00", "model": "gfs_seamless", "wind_speed": 4.5, "wind_gust": 6.5, "wind_dir": 280.0, "temperature": 5.5, "precipitation": 0.0, "weather_code": 3},
+        ]
+
+        live_out = process_forecast_data(raw_api, shore_facing_deg=215.0)
+        snap_out = process_forecast_snapshots(snapshots, shore_facing_deg=215.0)
+
+        self.assertEqual(len(live_out), 2)
+        self.assertEqual(len(snap_out), 2)
+        self.assertEqual(live_out[0]["consensus"], snap_out[0]["consensus"])
+        self.assertEqual(live_out[1]["consensus"], snap_out[1]["consensus"])
+
 if __name__ == "__main__":
     unittest.main()
