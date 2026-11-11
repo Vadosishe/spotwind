@@ -244,5 +244,25 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertEqual(r_ok.status_code, 200)
         self.assertEqual(r_ok.json()["status"], "ok")
 
+    def test_station_reading_source(self):
+        """Verifies P0.3: reading source is saved and defaults to 'direct' or 'bridge'."""
+        from db import save_station_readings_batch, get_connection
+        ts_base = int(time.time()) + 1000
+        readings = [
+            {"timestamp": ts_base, "wind_avg": 4.0, "wind_max": 5.0, "wind_dir": 100.0, "source": "ocr"},
+            {"timestamp": ts_base + 60, "wind_avg": 4.5, "wind_max": 5.5, "wind_dir": 110.0}
+        ]
+        save_station_readings_batch("0340", readings, spot_id="polyana")
+
+        conn = get_connection()
+        row_ocr = conn.execute("SELECT source FROM station_readings WHERE station_id='0340' AND timestamp=?", (ts_base,)).fetchone()
+        row_def = conn.execute("SELECT source FROM station_readings WHERE station_id='0340' AND timestamp=?", (ts_base + 60,)).fetchone()
+        conn.close()
+
+        self.assertIsNotNone(row_ocr)
+        self.assertEqual(row_ocr["source"], "ocr")
+        self.assertIsNotNone(row_def)
+        self.assertEqual(row_def["source"], "direct")
+
 if __name__ == "__main__":
     unittest.main()

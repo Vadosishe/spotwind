@@ -32,48 +32,8 @@ CACHED_WORKING_PROXY = None
 LAST_PROXY_TEST_TIME = 0
 
 def get_working_proxy() -> Optional[str]:
-    """Find or return a cached working proxy for 1chip data scraping."""
-    global CACHED_WORKING_PROXY, LAST_PROXY_TEST_TIME
-
-    if ONECHIP_PROXY:
-        return ONECHIP_PROXY
-
-    if not ONECHIP_USE_DYNAMIC_PROXY:
-        return None
-
-    now = time.time()
-    if CACHED_WORKING_PROXY and (now - LAST_PROXY_TEST_TIME) < 1800:
-        return CACHED_WORKING_PROXY
-
-    test_url = "https://1chip.ru/get_data_1chip_v002.php?id=0340&last_timestamp=0"
-    try:
-        req = urllib.request.Request(
-            "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=3000&country=all&ssl=yes&anonymity=all",
-            headers={'User-Agent': 'Mozilla/5.0'}
-        )
-        with urllib.request.urlopen(req, timeout=4) as r:
-            proxies = [p.strip() for p in r.read().decode('utf-8').splitlines() if p.strip()]
-    except Exception as e:
-        logger.debug(f"Could not load dynamic proxy list: {e}")
-        return None
-
-    for px in proxies[:20]:
-        try:
-            px_url = px if px.startswith(('http://', 'https://', 'socks5://')) else f'http://{px}'
-            handler = urllib.request.ProxyHandler({'http': px_url, 'https': px_url})
-            opener = urllib.request.build_opener(handler)
-            req = urllib.request.Request(test_url, headers=HEADERS)
-            with opener.open(req, timeout=3.5) as resp:
-                data = resp.read()
-                if len(data) > 500 and b"data" in data:
-                    CACHED_WORKING_PROXY = px
-                    LAST_PROXY_TEST_TIME = now
-                    logger.info(f"Selected working 1chip proxy: {px}")
-                    return px
-        except Exception:
-            continue
-
-    return None
+    """Return user-configured proxy for 1chip data scraping."""
+    return ONECHIP_PROXY
 
 # Local cache dir for 1chip live graphs
 CACHE_DIR = Path("/tmp") if Path("/tmp").exists() else BASE_DIR / "cache"
@@ -210,7 +170,8 @@ def fetch_1chip_from_graph(station_id: str, last_timestamp: int = 0) -> List[Dic
             "wind_avg": w_avg,
             "wind_max": w_gust,
             "wind_dir": None,
-            "temperature": None
+            "temperature": None,
+            "source": "ocr"
         }]
         fill_missing_direction(station_id, readings)
         logger.info(f"Station {station_id}: successfully parsed live reading from 1chip graph: min={w_min}, avg={w_avg}, gust={w_gust} @ {t_str}")
@@ -230,6 +191,7 @@ def fetch_1chip_station(station_id: str, last_timestamp: int = 0) -> List[Dict[s
     global CACHED_WORKING_PROXY
     url = f"https://1chip.ru/get_data_1chip_v002.php?id={station_id}&last_timestamp={last_timestamp}"
     content = ""
+    fetch_source = "direct"
 
     # 1. Direct fetch
     try:
@@ -239,6 +201,7 @@ def fetch_1chip_station(station_id: str, last_timestamp: int = 0) -> List[Dict[s
                 raw_bytes = resp.read()
                 if len(raw_bytes) > 100:
                     content = raw_bytes.decode('utf-8', errors='ignore')
+                    fetch_source = "direct"
     except Exception as e:
         logger.debug(f"Direct JSON fetch of 1chip station {station_id}: {e}")
 
@@ -256,10 +219,9 @@ def fetch_1chip_station(station_id: str, last_timestamp: int = 0) -> List[Dict[s
                         raw_bytes = resp.read()
                         if len(raw_bytes) > 100:
                             content = raw_bytes.decode('utf-8', errors='ignore')
+                            fetch_source = "proxy"
             except Exception as pe:
                 logger.debug(f"Proxy fetch failed for {station_id} via {px}: {pe}")
-                if px == CACHED_WORKING_PROXY:
-                    CACHED_WORKING_PROXY = None
 
     # 3. Live graph OCR fallback if JSON body is empty or blocked
     if not content or len(content.strip()) == 0:
@@ -292,7 +254,8 @@ def fetch_1chip_station(station_id: str, last_timestamp: int = 0) -> List[Dict[s
                     "wind_avg": w_avg,
                     "wind_max": w_max,
                     "wind_dir": w_dir,
-                    "temperature": temp
+                    "temperature": temp,
+                    "source": fetch_source
                 })
             except (ValueError, TypeError, IndexError):
                 continue
@@ -338,7 +301,8 @@ def fetch_metar_station(icao_id: str, last_timestamp: int = 0) -> List[Dict[str,
                         "wind_avg": spd,
                         "wind_max": gust,
                         "wind_dir": direction,
-                        "temperature": temp
+                        "temperature": temp,
+                        "source": "metar"
                     }]
     except Exception as e:
         logger.debug(f"AviationWeather failed for {icao_id}: {e}, trying VATSIM backup...")
@@ -377,7 +341,8 @@ def fetch_metar_station(icao_id: str, last_timestamp: int = 0) -> List[Dict[str,
                         "wind_avg": spd,
                         "wind_max": gust,
                         "wind_dir": direction,
-                        "temperature": temp
+                        "temperature": temp,
+                        "source": "metar"
                     }]
     except Exception as ve:
         logger.error(f"Error fetching VATSIM METAR backup for {icao_id}: {ve}")

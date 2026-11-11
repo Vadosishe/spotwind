@@ -30,7 +30,7 @@ FORECAST_POLL_INTERVAL_MINUTES = int(os.getenv("FORECAST_POLL_INTERVAL", "60"))
 
 # Proxy configuration
 ONECHIP_PROXY = os.getenv("ONECHIP_PROXY") or os.getenv("PROXY_URL") or os.getenv("HTTP_PROXY")
-ONECHIP_USE_DYNAMIC_PROXY = os.getenv("ONECHIP_USE_DYNAMIC_PROXY", "true").lower() in ("true", "1", "yes")
+ONECHIP_USE_DYNAMIC_PROXY = os.getenv("ONECHIP_USE_DYNAMIC_PROXY", "false").lower() in ("true", "1", "yes")
 
 def load_spots() -> List[Dict[str, Any]]:
     if not os.path.exists(SPOTS_FILE):

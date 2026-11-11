@@ -91,7 +91,7 @@ def push_station_readings(payload: dict, x_internal_token: str = Header(default=
     readings = payload.get("readings", [])
     if not station_id or not readings:
         raise HTTPException(status_code=400, detail="Invalid payload")
-    inserted = save_station_readings_batch(station_id, readings)
+    inserted = save_station_readings_batch(station_id, readings, source="bridge")
     for s in load_spots():
         if s.get("station_id") == station_id:
             try:

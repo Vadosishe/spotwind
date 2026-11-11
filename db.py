@@ -27,6 +27,7 @@ def init_db():
             wind_dir REAL NOT NULL,
             temperature REAL,
             humidity REAL,
+            source TEXT DEFAULT 'direct',
             created_at INTEGER DEFAULT (strftime('%s', 'now')),
             UNIQUE(station_id, timestamp)
         );
@@ -39,6 +40,11 @@ def init_db():
     if "humidity" not in existing_cols:
         try:
             cursor.execute("ALTER TABLE station_readings ADD COLUMN humidity REAL;")
+        except Exception:
+            pass
+    if "source" not in existing_cols:
+        try:
+            cursor.execute("ALTER TABLE station_readings ADD COLUMN source TEXT DEFAULT 'direct';")
         except Exception:
             pass
 
@@ -98,7 +104,7 @@ import logging
 
 logger = logging.getLogger("db")
 
-def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]], spot_id: Optional[str] = None) -> int:
+def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]], spot_id: Optional[str] = None, source: Optional[str] = None) -> int:
     """Insert batch of station readings, ignoring duplicates."""
     if not readings:
         return 0
@@ -134,10 +140,11 @@ def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]],
                 logger.warning(f"Rejecting impossible reading for {station_id}: wind_avg={w_avg} < wind_min={w_min}")
                 continue
 
+            rec_source = r.get("source") or source or "direct"
             cursor.execute("""
                 INSERT OR IGNORE INTO station_readings 
-                (spot_id, station_id, timestamp, wind_min, wind_avg, wind_max, wind_dir, temperature, humidity)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (spot_id, station_id, timestamp, wind_min, wind_avg, wind_max, wind_dir, temperature, humidity, source)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 spot_id,
                 station_id,
@@ -147,7 +154,8 @@ def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]],
                 w_max,
                 float(r["wind_dir"]),
                 float(r["temperature"]) if r.get("temperature") is not None else None,
-                float(r["humidity"]) if r.get("humidity") is not None else None
+                float(r["humidity"]) if r.get("humidity") is not None else None,
+                rec_source
             ))
             if cursor.rowcount > 0:
                 inserted += 1
