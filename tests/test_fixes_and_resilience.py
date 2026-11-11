@@ -779,5 +779,33 @@ class TestFixesAndResilience(unittest.TestCase):
             resp_vk_ok = client.get("/health")
             self.assertEqual(resp_vk_ok.status_code, 200)
 
+    def test_backup_script_creates_valid_copy_and_rotates(self):
+        """Verifies P3.4: online SQLite backup creates readable copy and prunes beyond keep limit."""
+        import sqlite3
+        from scripts.backup_db import create_backup
+        import config
+
+        bdir = tempfile.mkdtemp()
+        created = []
+        for idx in range(1, 5):
+            time.sleep(0.01)
+            out = create_backup(
+                db_path=config.DB_PATH,
+                backup_dir=bdir,
+                keep=2,
+                date_str=f"2026-11-0{idx}"
+            )
+            created.append(out)
+
+        remaining = sorted(Path(bdir).glob("wind-*.sqlite3"))
+        self.assertEqual(len(remaining), 2)
+        self.assertEqual([p.name for p in remaining], ["wind-2026-11-03.sqlite3", "wind-2026-11-04.sqlite3"])
+
+        # Verify backup DB integrity
+        check_conn = sqlite3.connect(str(remaining[-1]))
+        integrity = check_conn.execute("PRAGMA integrity_check").fetchone()[0]
+        check_conn.close()
+        self.assertEqual(integrity, "ok")
+
 if __name__ == "__main__":
     unittest.main()
