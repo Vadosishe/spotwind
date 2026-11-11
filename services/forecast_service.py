@@ -2,6 +2,7 @@ import urllib.request
 import json
 import math
 import time
+import threading
 import logging
 import sys
 from pathlib import Path
@@ -20,6 +21,16 @@ logger = logging.getLogger("forecast_service")
 # In-memory TTL cache for forecast responses to prevent Open-Meteo 503 throttling
 FORECAST_CACHE: Dict[str, Any] = {}
 FORECAST_CACHE_TTL = 900  # 15 minutes
+_SPOT_LOCKS: Dict[str, threading.Lock] = {}
+_LOCKS_MUTEX = threading.Lock()
+
+def _get_spot_lock(spot_id: str) -> threading.Lock:
+    with _LOCKS_MUTEX:
+        lock = _SPOT_LOCKS.get(spot_id)
+        if lock is None:
+            lock = threading.Lock()
+            _SPOT_LOCKS[spot_id] = lock
+        return lock
 
 # 4 Reliable core models (ECMWF IFS, ECMWF AIFS AI, DWD ICON, NOAA GFS)
 MODEL_NAMES = {
@@ -381,56 +392,63 @@ def update_spot_forecast(spot_id: str, force: bool = False) -> Optional[List[Dic
         if (now_ts - cached_ts) < FORECAST_CACHE_TTL:
             return cached_data
 
-    shore_deg = spot.get("shore_facing_deg")
-    raw = fetch_spot_forecast(spot["latitude"], spot["longitude"])
-    if raw:
-        processed = process_forecast_data(raw, shore_facing_deg=shore_deg)
-        fetch_ts = int(now_ts)
+    with _get_spot_lock(spot_id):
+        now_ts = time.time()
+        if not force and spot_id in FORECAST_CACHE:
+            cached_ts, cached_data = FORECAST_CACHE[spot_id]
+            if (now_ts - cached_ts) < FORECAST_CACHE_TTL:
+                return cached_data
 
-        db_rows = []
-        for hour in processed:
-            t_target = hour["target_time"]
-            for m_key, m_val in hour["models"].items():
-                db_rows.append({
-                    "target_time": t_target,
-                    "model": m_key,
-                    "wind_speed": m_val["wind_speed"],
-                    "wind_gust": m_val.get("wind_gust"),
-                    "wind_dir": m_val["wind_dir"],
-                    "temperature": m_val.get("temperature"),
-                    "precipitation": m_val.get("precipitation", 0.0),
-                    "weather_code": m_val.get("weather_code", 0)
-                })
+        shore_deg = spot.get("shore_facing_deg")
+        raw = fetch_spot_forecast(spot["latitude"], spot["longitude"])
+        if raw:
+            processed = process_forecast_data(raw, shore_facing_deg=shore_deg)
+            fetch_ts = int(time.time())
 
+            db_rows = []
+            for hour in processed:
+                t_target = hour["target_time"]
+                for m_key, m_val in hour["models"].items():
+                    db_rows.append({
+                        "target_time": t_target,
+                        "model": m_key,
+                        "wind_speed": m_val["wind_speed"],
+                        "wind_gust": m_val.get("wind_gust"),
+                        "wind_dir": m_val["wind_dir"],
+                        "temperature": m_val.get("temperature"),
+                        "precipitation": m_val.get("precipitation", 0.0),
+                        "weather_code": m_val.get("weather_code", 0)
+                    })
+
+            try:
+                save_forecasts(spot_id, fetch_ts, db_rows)
+                save_forecast_verification(spot_id, fetch_ts, db_rows)
+            except Exception as e:
+                logger.warning(f"Error saving forecast snapshots/verification for {spot_id}: {e}")
+
+            FORECAST_CACHE[spot_id] = (time.time(), processed)
+            return processed
+
+        # Fallback to SQLite cached snapshots if Open-Meteo failed (503 / timeout)
+        logger.warning(f"Open-Meteo unavailable for {spot_id}, checking SQLite snapshot fallback...")
         try:
-            save_forecasts(spot_id, fetch_ts, db_rows)
-            save_forecast_verification(spot_id, fetch_ts, db_rows)
+            snapshots = get_latest_forecast_snapshots(spot_id)
+            if snapshots:
+                processed = process_forecast_snapshots(snapshots, shore_facing_deg=shore_deg)
+                if processed:
+                    # Cache fallback for 5 minutes so we don't spam Open-Meteo on every single hit
+                    FORECAST_CACHE[spot_id] = (time.time() - (FORECAST_CACHE_TTL - 300), processed)
+                    logger.info(f"Successfully recovered forecast for {spot_id} from SQLite snapshots ({len(processed)} hours)")
+                    return processed
         except Exception as e:
-            logger.warning(f"Error saving forecast snapshots/verification for {spot_id}: {e}")
+            logger.error(f"Error restoring forecast snapshots for {spot_id}: {e}")
 
-        FORECAST_CACHE[spot_id] = (now_ts, processed)
-        return processed
+        # Last resort: return expired in-memory cache if available
+        if spot_id in FORECAST_CACHE:
+            logger.warning(f"Returning stale in-memory forecast cache for {spot_id}")
+            return FORECAST_CACHE[spot_id][1]
 
-    # Fallback to SQLite cached snapshots if Open-Meteo failed (503 / timeout)
-    logger.warning(f"Open-Meteo unavailable for {spot_id}, checking SQLite snapshot fallback...")
-    try:
-        snapshots = get_latest_forecast_snapshots(spot_id)
-        if snapshots:
-            processed = process_forecast_snapshots(snapshots, shore_facing_deg=shore_deg)
-            if processed:
-                # Cache fallback for 5 minutes so we don't spam Open-Meteo on every single hit
-                FORECAST_CACHE[spot_id] = (now_ts - (FORECAST_CACHE_TTL - 300), processed)
-                logger.info(f"Successfully recovered forecast for {spot_id} from SQLite snapshots ({len(processed)} hours)")
-                return processed
-    except Exception as e:
-        logger.error(f"Error restoring forecast snapshots for {spot_id}: {e}")
-
-    # Last resort: return expired in-memory cache if available
-    if spot_id in FORECAST_CACHE:
-        logger.warning(f"Returning stale in-memory forecast cache for {spot_id}")
-        return FORECAST_CACHE[spot_id][1]
-
-    return None
+        return None
 
 def update_all_forecasts():
     spots = load_spots()

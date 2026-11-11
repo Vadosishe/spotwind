@@ -675,5 +675,58 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertGreaterEqual(c_ok["wind_dir_r"], 0.7)
         self.assertEqual(c_ok["shore_safety"]["safety"], "safe")
 
+    def test_concurrent_update_spot_forecast_fetches_once(self):
+        """Verifies P2.5: double-checked per-spot lock avoids duplicate parallel fetches."""
+        import threading
+        from unittest.mock import patch
+        from services import forecast_service
+
+        forecast_service.FORECAST_CACHE.pop("polyana", None)
+        call_count = 0
+        count_lock = threading.Lock()
+        barrier = threading.Barrier(5)
+
+        fake_raw = {
+            "hourly": {
+                "time": ["2026-11-15T12:00"],
+                "wind_speed_10m_ecmwf_ifs025": [7.0],
+                "wind_gusts_10m_ecmwf_ifs025": [10.0],
+                "wind_direction_10m_ecmwf_ifs025": [210.0],
+                "temperature_2m_ecmwf_ifs025": [5.0],
+                "precipitation_ecmwf_ifs025": [0.0],
+                "weather_code_ecmwf_ifs025": [3],
+            }
+        }
+
+        def slow_fetch(lat, lon):
+            nonlocal call_count
+            with count_lock:
+                call_count += 1
+            time.sleep(0.05)
+            return fake_raw
+
+        results = []
+        results_lock = threading.Lock()
+
+        def worker():
+            barrier.wait(timeout=3)
+            res = forecast_service.update_spot_forecast("polyana", force=False)
+            with results_lock:
+                results.append(res)
+
+        with patch.object(forecast_service, "fetch_spot_forecast", side_effect=slow_fetch):
+            threads = [threading.Thread(target=worker) for _ in range(5)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5)
+
+        self.assertEqual(call_count, 1)
+        self.assertEqual(len(results), 5)
+        for res in results:
+            self.assertIsNotNone(res)
+            self.assertEqual(len(res), 1)
+        forecast_service.FORECAST_CACHE.pop("polyana", None)
+
 if __name__ == "__main__":
     unittest.main()
