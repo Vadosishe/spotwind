@@ -23,7 +23,16 @@ from vk_api.upload import VkUpload
 from vk_api.keyboard import VkKeyboard, VkKeyboardColor
 
 from config import VK_GROUP_TOKEN, load_spots, get_spot_by_id, get_default_spot, get_msk_now, msk_from_timestamp
-from db import get_latest_station_reading, get_station_history
+from db import (
+    get_latest_station_reading,
+    get_station_history,
+    load_all_subscriptions,
+    save_all_subscriptions,
+    get_user_subscriptions,
+    add_user_subscription,
+    remove_user_subscription,
+    get_subscribed_chats
+)
 from services.forecast_service import update_spot_forecast, evaluate_shore_safety, calculate_wind_quality, calculate_felt_wind, calculate_wind_chill
 from services.water_level_service import format_water_level_bot_message, get_water_level_summary
 from services.chart_generator import generate_forecast_chart, generate_1chip_station_chart
@@ -31,87 +40,6 @@ from services.model_evaluator import evaluate_models_for_spot
 from services.gear_calculator import calculate_gear_sizes
 
 logger = logging.getLogger("vk_bot")
-
-SUBSCRIBED_CHATS_FILE = BASE_DIR / "subscribed_chats.json"
-
-def load_all_subscriptions() -> Dict[str, Any]:
-    if not SUBSCRIBED_CHATS_FILE.exists():
-        return {}
-    try:
-        with open(SUBSCRIBED_CHATS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-            if isinstance(data, list):
-                new_data = {}
-                for pid in data:
-                    new_data[str(pid)] = {
-                        "subscriptions": [{"spot_id": "polyana", "threshold": 6.8}]
-                    }
-                save_all_subscriptions(new_data)
-                return new_data
-            elif isinstance(data, dict):
-                return data
-    except Exception as e:
-        logger.error(f"Error loading subscriptions: {e}")
-    return {}
-
-def save_all_subscriptions(data: Dict[str, Any]):
-    try:
-        with open(SUBSCRIBED_CHATS_FILE, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-    except Exception as e:
-        logger.error(f"Error saving subscriptions: {e}")
-
-def get_user_subscriptions(peer_id: int) -> List[Dict[str, Any]]:
-    subs = load_all_subscriptions()
-    user_entry = subs.get(str(peer_id), {})
-    if isinstance(user_entry, dict):
-        return user_entry.get("subscriptions", [])
-    return []
-
-def add_user_subscription(peer_id: int, spot_id: str, threshold: float = 6.8):
-    subs = load_all_subscriptions()
-    key = str(peer_id)
-    if key not in subs or not isinstance(subs[key], dict):
-        subs[key] = {"subscriptions": []}
-
-    user_subs = subs[key].get("subscriptions", [])
-    found = False
-    for item in user_subs:
-        if item.get("spot_id") == spot_id:
-            item["threshold"] = round(float(threshold), 1)
-            found = True
-            break
-    if not found:
-        user_subs.append({"spot_id": spot_id, "threshold": round(float(threshold), 1)})
-
-    subs[key]["subscriptions"] = user_subs
-    save_all_subscriptions(subs)
-
-def remove_user_subscription(peer_id: int, spot_id: Optional[str] = None):
-    subs = load_all_subscriptions()
-    key = str(peer_id)
-    if key not in subs:
-        return
-    if spot_id is None:
-        del subs[key]
-    else:
-        user_subs = subs[key].get("subscriptions", [])
-        user_subs = [s for s in user_subs if s.get("spot_id") != spot_id]
-        if user_subs:
-            subs[key]["subscriptions"] = user_subs
-        else:
-            del subs[key]
-    save_all_subscriptions(subs)
-
-def get_subscribed_chats() -> List[int]:
-    subs = load_all_subscriptions()
-    res = []
-    for pid in subs.keys():
-        try:
-            res.append(int(pid))
-        except ValueError:
-            pass
-    return res
 
 def save_subscribed_chat(peer_id: int):
     add_user_subscription(peer_id, "polyana", 6.8)

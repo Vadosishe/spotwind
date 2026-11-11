@@ -11,6 +11,7 @@ import unittest
 import time
 import datetime
 import re
+import json
 from unittest.mock import patch, MagicMock
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -373,6 +374,61 @@ class TestFixesAndResilience(unittest.TestCase):
             mock_now.return_value.date.return_value.__add__.return_value.strftime.return_value = "2026-11-13"
             check_evening_tomorrow_forecast(spot_id)
             mock_broadcast.assert_not_called()
+
+    def test_subscriptions_in_sqlite_and_json_migration(self):
+        """Verifies P1.5: subscriptions CRUD in SQLite and one-time migration from JSON."""
+        from db import (
+            add_user_subscription,
+            get_user_subscriptions,
+            remove_user_subscription,
+            load_all_subscriptions,
+            get_subscribed_chats,
+            init_db
+        )
+        test_peer = 999111
+        # 1. Add subscription
+        add_user_subscription(test_peer, "polyana", 7.5)
+        subs = get_user_subscriptions(test_peer)
+        self.assertEqual(len(subs), 1)
+        self.assertEqual(subs[0]["spot_id"], "polyana")
+        self.assertEqual(subs[0]["threshold"], 7.5)
+
+        # 2. Update threshold (upsert)
+        add_user_subscription(test_peer, "polyana", 8.2)
+        subs2 = get_user_subscriptions(test_peer)
+        self.assertEqual(len(subs2), 1)
+        self.assertEqual(subs2[0]["threshold"], 8.2)
+
+        # 3. Add second spot
+        add_user_subscription(test_peer, "vichelovo", 6.0)
+        self.assertEqual(len(get_user_subscriptions(test_peer)), 2)
+        all_subs = load_all_subscriptions()
+        self.assertIn(str(test_peer), all_subs)
+        self.assertIn(test_peer, get_subscribed_chats())
+
+        # 4. Remove single spot
+        remove_user_subscription(test_peer, "polyana")
+        subs3 = get_user_subscriptions(test_peer)
+        self.assertEqual(len(subs3), 1)
+        self.assertEqual(subs3[0]["spot_id"], "vichelovo")
+
+        # 5. Remove all user subscriptions
+        remove_user_subscription(test_peer)
+        self.assertEqual(len(get_user_subscriptions(test_peer)), 0)
+
+        # 6. Test JSON migration on clean DB
+        clean_dir = tempfile.mkdtemp()
+        clean_db_path = os.path.join(clean_dir, "clean_subs.sqlite3")
+        dummy_json = Path(clean_dir) / "subscribed_chats.json"
+        dummy_json.write_text(json.dumps({"12345": {"subscriptions": [{"spot_id": "myaksa", "threshold": 6.5}]}}), encoding="utf-8")
+
+        with patch("config.DB_PATH", clean_db_path), patch("db.DB_PATH", clean_db_path), patch("db.BASE_DIR", Path(clean_dir)):
+            init_db()
+            with patch("config.DB_PATH", clean_db_path), patch("db.DB_PATH", clean_db_path):
+                migrated_subs = get_user_subscriptions(12345)
+                self.assertEqual(len(migrated_subs), 1)
+                self.assertEqual(migrated_subs[0]["spot_id"], "myaksa")
+                self.assertEqual(migrated_subs[0]["threshold"], 6.5)
 
 if __name__ == "__main__":
     unittest.main()

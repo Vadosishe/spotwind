@@ -1,7 +1,8 @@
 import sqlite3
 import time
+import json
 from typing import List, Dict, Any, Optional
-from config import DB_PATH, get_spot_by_id
+from config import DB_PATH, get_spot_by_id, BASE_DIR
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=20.0)
@@ -114,6 +115,48 @@ def init_db():
         );
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_alert_log ON alert_log(spot_id, kind, sent_at DESC);")
+
+    # Subscriptions table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS subscriptions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            peer_id INTEGER NOT NULL,
+            spot_id TEXT NOT NULL,
+            threshold REAL NOT NULL DEFAULT 6.8,
+            created_at INTEGER DEFAULT (strftime('%s', 'now')),
+            UNIQUE(peer_id, spot_id)
+        );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_peer ON subscriptions(peer_id);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_spot ON subscriptions(spot_id);")
+
+    # One-time migration from subscribed_chats.json if table is empty
+    cursor.execute("SELECT COUNT(*) as cnt FROM subscriptions;")
+    row = cursor.fetchone()
+    if row and row[0] == 0:
+        json_file = BASE_DIR / "subscribed_chats.json"
+        if json_file.exists():
+            try:
+                with open(json_file, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    for pid in data:
+                        cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (int(pid), "polyana", 6.8))
+                elif isinstance(data, dict):
+                    for pid_str, uentry in data.items():
+                        try:
+                            pid = int(pid_str)
+                        except ValueError:
+                            continue
+                        user_subs = uentry.get("subscriptions", []) if isinstance(uentry, dict) else []
+                        if not user_subs:
+                            cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (pid, "polyana", 6.8))
+                        for us in user_subs:
+                            s_id = us.get("spot_id", "polyana")
+                            th = float(us.get("threshold", 6.8))
+                            cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (pid, s_id, th))
+            except Exception as e:
+                logger.error(f"Error migrating subscribed_chats.json to DB: {e}")
 
     conn.commit()
     conn.close()
@@ -403,4 +446,104 @@ def record_alert(spot_id: str, kind: str, key: str, sent_at: Optional[int] = Non
     except Exception as e:
         logger.error(f"Error recording alert: {e}")
         return False
+
+# --- Subscriptions management ---
+
+def get_user_subscriptions(peer_id: int) -> List[Dict[str, Any]]:
+    """Returns list of active subscriptions for peer_id."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT spot_id, threshold FROM subscriptions WHERE peer_id = ? ORDER BY id ASC", (peer_id,))
+        rows = cursor.fetchall()
+        conn.close()
+        return [{"spot_id": r["spot_id"], "threshold": float(r["threshold"])} for r in rows]
+    except Exception as e:
+        logger.error(f"Error querying user subscriptions: {e}")
+        return []
+
+def add_user_subscription(peer_id: int, spot_id: str, threshold: float = 6.8):
+    """Adds or updates a subscription for a given peer_id and spot_id."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO subscriptions (peer_id, spot_id, threshold)
+            VALUES (?, ?, ?)
+            ON CONFLICT(peer_id, spot_id) DO UPDATE SET threshold=excluded.threshold
+        """, (peer_id, spot_id, round(float(threshold), 1)))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"Error adding user subscription: {e}")
+
+def remove_user_subscription(peer_id: int, spot_id: Optional[str] = None):
+    """Removes subscription(s) for a peer_id."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        if spot_id is None:
+            cursor.execute("DELETE FROM subscriptions WHERE peer_id = ?", (peer_id,))
+        else:
+            cursor.execute("DELETE FROM subscriptions WHERE peer_id = ? AND spot_id = ?", (peer_id, spot_id))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"Error removing user subscription: {e}")
+
+def load_all_subscriptions() -> Dict[str, Any]:
+    """Loads all subscriptions formatted as a nested dict matching legacy JSON shape."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT peer_id, spot_id, threshold FROM subscriptions ORDER BY id ASC")
+        rows = cursor.fetchall()
+        conn.close()
+        data = {}
+        for r in rows:
+            pid = str(r["peer_id"])
+            if pid not in data:
+                data[pid] = {"subscriptions": []}
+            data[pid]["subscriptions"].append({
+                "spot_id": r["spot_id"],
+                "threshold": float(r["threshold"])
+            })
+        return data
+    except Exception as e:
+        logger.error(f"Error loading all subscriptions: {e}")
+        return {}
+
+def save_all_subscriptions(data: Dict[str, Any]):
+    """Batch updates all subscriptions in database from a dictionary."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM subscriptions")
+        for pid_str, uentry in data.items():
+            try:
+                pid = int(pid_str)
+            except ValueError:
+                continue
+            for us in uentry.get("subscriptions", []):
+                cursor.execute("""
+                    INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold)
+                    VALUES (?, ?, ?)
+                """, (pid, us.get("spot_id", "polyana"), round(float(us.get("threshold", 6.8)), 1)))
+        conn.commit()
+        conn.close()
+    except Exception as e:
+        logger.error(f"Error saving all subscriptions to DB: {e}")
+
+def get_subscribed_chats() -> List[int]:
+    """Returns unique list of peer IDs with active subscriptions."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT DISTINCT peer_id FROM subscriptions")
+        rows = cursor.fetchall()
+        conn.close()
+        return [int(r["peer_id"]) for r in rows]
+    except Exception as e:
+        logger.error(f"Error querying subscribed chats: {e}")
+        return []
 
