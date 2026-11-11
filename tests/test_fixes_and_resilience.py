@@ -824,5 +824,92 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertIn("idx_forecast", idxs)
         self.assertNotIn("idx_snapshots_target", idxs)
 
+    def test_evening_tomorrow_forecast_end_to_end_and_dedup(self):
+        """Verifies F1: check_evening_tomorrow_forecast runs end-to-end (import time fixed) and triggers broadcast once per day."""
+        from db import get_connection
+        from services.alert_service import check_evening_tomorrow_forecast, LAST_EVENING_ALERTS
+
+        spot_id = "polyana"
+        LAST_EVENING_ALERTS.clear()
+        conn = get_connection()
+        conn.execute("DELETE FROM alert_log WHERE spot_id=? AND kind='evening'", (spot_id,))
+        conn.commit()
+        conn.close()
+
+        today_dt = get_msk_now()
+        tomorrow_dt = (today_dt.date() + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
+        mock_forecast = [{
+            "target_time": f"{tomorrow_dt}T12:00",
+            "consensus": {
+                "wind_speed": 7.0,
+                "wind_gust": 10.0,
+                "wind_dir_compass": "ЮЮЗ",
+                "agreement_label": "Модели согласны",
+                "shore_safety": {"label": "К берегу (Onshore)"}
+            }
+        }]
+
+        with patch("services.alert_service.update_spot_forecast", return_value=mock_forecast), \
+             patch("services.alert_service.generate_forecast_chart", return_value=b"pngbytes") as mock_chart, \
+             patch("services.alert_service.broadcast_alert") as mock_broadcast:
+            check_evening_tomorrow_forecast(spot_id)
+            self.assertEqual(mock_chart.call_count, 1)
+            self.assertEqual(mock_broadcast.call_count, 1)
+            self.assertEqual(mock_broadcast.call_args.kwargs.get("spot_id"), spot_id)
+            self.assertEqual(mock_broadcast.call_args.kwargs.get("current_speed"), 7.0)
+
+            # Second call on same day -> must NOT broadcast again
+            check_evening_tomorrow_forecast(spot_id)
+            self.assertEqual(mock_broadcast.call_count, 1)
+
+            # Even if in-memory cache resets, DB deduplication prevents second broadcast
+            LAST_EVENING_ALERTS.clear()
+            check_evening_tomorrow_forecast(spot_id)
+            self.assertEqual(mock_broadcast.call_count, 1)
+
+    def test_live_wind_spike_end_to_end_and_dedup(self):
+        """Verifies F1: check_live_wind_spike sends alert once on surge and skips duplicate call within 3h."""
+        from db import get_connection
+        from services.alert_service import check_live_wind_spike, LAST_LIVE_ALERTS
+
+        spot_id = "polyana"
+        LAST_LIVE_ALERTS.clear()
+        conn = get_connection()
+        conn.execute("DELETE FROM alert_log WHERE spot_id=? AND kind='live'", (spot_id,))
+        conn.commit()
+        conn.close()
+
+        now_ts = int(time.time())
+        mock_reading = {
+            "timestamp": now_ts,
+            "wind_avg": 7.0,
+            "wind_max": 9.5,
+            "wind_dir": 210.0,
+            "dir_imputed": 0,
+            "is_stale": False
+        }
+        mock_history = [
+            {"wind_avg": 3.0},
+            {"wind_avg": 3.5},
+            {"wind_avg": 4.0},
+            {"wind_avg": 7.0}
+        ]
+
+        with patch("services.alert_service.get_latest_station_reading", return_value=mock_reading), \
+             patch("services.alert_service.get_station_history", return_value=mock_history), \
+             patch("services.alert_service.broadcast_alert") as mock_broadcast:
+            check_live_wind_spike(spot_id)
+            self.assertEqual(mock_broadcast.call_count, 1)
+            self.assertEqual(mock_broadcast.call_args.kwargs.get("spot_id"), spot_id)
+            self.assertEqual(mock_broadcast.call_args.kwargs.get("current_speed"), 7.0)
+
+            # Repeat call shortly after -> debounced (both memory and DB)
+            check_live_wind_spike(spot_id)
+            self.assertEqual(mock_broadcast.call_count, 1)
+
+            LAST_LIVE_ALERTS.clear()
+            check_live_wind_spike(spot_id)
+            self.assertEqual(mock_broadcast.call_count, 1)
+
 if __name__ == "__main__":
     unittest.main()
