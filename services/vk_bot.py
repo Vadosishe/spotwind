@@ -1139,7 +1139,8 @@ def handle_message(vk, upload: VkUpload, event):
         target_spot = get_default_spot()
         eval_res = evaluate_models_for_spot(target_spot["id"], days=3)
         if "error" in eval_res or not eval_res.get("rankings"):
-            send("⚠️ Недостаточно накопленных данных датчика для расчета точности моделей.")
+            fallback_msg = eval_res.get("message") or eval_res.get("error") or "Недостаточно накопленных данных датчика для расчета точности моделей."
+            send(f"⚠️ {fallback_msg}")
             return
             
         lines = [f"🎯 Рейтинг моделей против датчика 1chip · {target_spot['name']}:"]

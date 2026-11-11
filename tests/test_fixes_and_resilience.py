@@ -940,5 +940,57 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertTrue(png_bytes.startswith(b"\x89PNG"))
         self.assertGreater(len(png_bytes), 5000)
 
+    def test_model_evaluator_no_snapshot_fallback_when_verif_empty(self):
+        """Verifies F3: evaluate_models_for_spot does not fall back to forecast_snapshots and returns accumulation message."""
+        from db import get_connection, save_forecasts, save_station_readings_batch
+        from services.model_evaluator import evaluate_models_for_spot
+        from services.vk_bot import handle_message
+
+        conn = get_connection()
+        conn.execute("DELETE FROM forecast_verif WHERE spot_id='polyana'")
+        conn.commit()
+        conn.close()
+
+        now_msk = get_msk_now().replace(minute=0, second=0, microsecond=0)
+        past_dt = now_msk - datetime.timedelta(hours=2)
+        past_ts = int(past_dt.replace(tzinfo=MSK_TZ).timestamp())
+        save_station_readings_batch("0340", [{
+            "timestamp": past_ts,
+            "wind_avg": 5.5,
+            "wind_max": 7.5,
+            "wind_dir": 200.0
+        }], spot_id="polyana")
+
+        # Put matching hour into forecast_snapshots ONLY (not forecast_verif)
+        save_forecasts("polyana", int(time.time()), [{
+            "target_time": past_dt.strftime("%Y-%m-%dT%H:00"),
+            "model": "ecmwf_ifs025",
+            "wind_speed": 6.0,
+            "wind_gust": 8.0,
+            "wind_dir": 200.0
+        }])
+
+        expected_msg = "Накапливаем прогнозы для оценки точности, первые результаты через 2–3 дня"
+        res = evaluate_models_for_spot("polyana", days=3)
+        self.assertEqual(res["evaluated_hours"], 0)
+        self.assertEqual(res["rankings"], [])
+        self.assertEqual(res["message"], expected_msg)
+
+        # Verify API response
+        client = TestClient(app)
+        resp = client.get("/api/spots/polyana/accuracy?days=3")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()["rankings"], [])
+        self.assertEqual(resp.json()["message"], expected_msg)
+
+        # Verify VK bot /точность outputs the message
+        mock_vk = MagicMock()
+        mock_upload = MagicMock()
+        fake_event = {"object": {"message": {"text": "/точность", "peer_id": 12345, "from_id": 12345}}}
+        handle_message(mock_vk, mock_upload, fake_event)
+        mock_vk.messages.send.assert_called_once()
+        sent_text = mock_vk.messages.send.call_args.kwargs["message"]
+        self.assertIn(expected_msg, sent_text)
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from db import get_connection, get_latest_forecast_snapshots
+from db import get_connection
 from config import get_spot_by_id, load_spots, get_msk_now
 
 def evaluate_models_for_spot(spot_id: str, days: int = 3) -> Dict[str, Any]:
@@ -48,29 +48,23 @@ def evaluate_models_for_spot(spot_id: str, days: int = 3) -> Dict[str, Any]:
         actual_rows = {row["hour_str"]: {"avg": row["actual_avg"], "gust": row["actual_gust"]} for row in cursor.fetchall()}
 
         if not actual_rows:
-            return {"spot": spot["name"], "evaluated_hours": 0, "message": "Недостаточно данных с датчика"}
+            return {"spot": spot["name"], "evaluated_hours": 0, "rankings": [], "message": "Недостаточно данных с датчика"}
 
-        # 1. Primary evaluation: forecast_verif table (proper lead-time forecasts)
+        # Evaluate forecast_verif table (proper lead-time forecasts, no snapshot fallback)
         cursor.execute("""
             SELECT target_time, model, wind_speed, wind_gust, lead_h
             FROM forecast_verif
             WHERE spot_id = ? AND issued_at >= ? AND target_time <= ?
         """, (spot_id, cutoff_ts, now_str))
-        verif_rows = cursor.fetchall()
+        forecast_rows = cursor.fetchall()
 
-        using_verif = len(verif_rows) > 0
-
-        if not using_verif:
-            # Fallback to forecast_snapshots if verification history is not yet populated
-            cursor.execute("""
-                SELECT target_time, model, wind_speed, wind_gust, 0 as lead_h
-                FROM forecast_snapshots
-                WHERE spot_id = ? AND target_time <= ?
-                GROUP BY target_time, model
-            """, (spot_id, now_str))
-            forecast_rows = cursor.fetchall()
-        else:
-            forecast_rows = verif_rows
+    if not forecast_rows:
+        return {
+            "spot": spot["name"],
+            "evaluated_hours": 0,
+            "rankings": [],
+            "message": "Накапливаем прогнозы для оценки точности, первые результаты через 2–3 дня"
+        }
 
     model_stats: Dict[str, Dict[str, Any]] = {}
 
@@ -147,10 +141,18 @@ def evaluate_models_for_spot(spot_id: str, days: int = 3) -> Dict[str, Any]:
 
     results.sort(key=lambda x: x["mae"])
 
+    if not results:
+        return {
+            "spot": spot["name"],
+            "evaluated_hours": 0,
+            "rankings": [],
+            "message": "Накапливаем прогнозы для оценки точности, первые результаты через 2–3 дня"
+        }
+
     return {
         "spot": spot["name"],
         "evaluated_hours": len(actual_rows),
-        "source": "forecast_verif" if using_verif else "forecast_snapshots",
+        "source": "forecast_verif",
         "rankings": results
     }
 

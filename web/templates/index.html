@@ -1335,10 +1335,16 @@
         if (!data.rankings || !data.rankings.length) {
           const spotObj = allSpotsCache.find(s => s.id === spotId);
           const hasSensor = spotObj && spotObj.station_id;
-          const msg = hasSensor 
-            ? 'Накапливаем замеры станции...' 
-            : 'Для этого спота физ. датчик не установлен (оценка точности доступна для Поляны, Городища, Рыбинска и Аэропорта)';
-          tbody.innerHTML = `<tr><td colspan="5" class="py-4 text-center text-slate-500">${msg}</td></tr>`;
+          const msg = hasSensor
+            ? (data.message || 'Накапливаем прогнозы для оценки точности, первые результаты через 2–3 дня')
+            : (data.error || 'Для этого спота физ. датчик не установлен (оценка точности доступна для Поляны, Городища, Рыбинска и Аэропорта)');
+          const tr = document.createElement('tr');
+          const td = document.createElement('td');
+          td.colSpan = 5;
+          td.className = 'py-4 text-center text-slate-500';
+          td.textContent = msg;
+          tr.appendChild(td);
+          tbody.appendChild(tr);
           return;
         }
 
