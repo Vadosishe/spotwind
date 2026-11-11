@@ -241,7 +241,7 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         ev_rep = {
             "object": {
                 "message": {
-                    "text": "/лед 10 поляна белый 2 снег 3",
+                    "text": "/лед 6 поляна белый 2 снег 1",
                     "peer_id": 5001,
                     "from_id": 5001,
                     "attachments": [{"type": "photo", "photo": {"sizes": [{"width": 800, "height": 600, "url": "https://vk.com/photo_10.jpg"}]}}],
@@ -268,9 +268,9 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         self.assertEqual(row["peer_id"], 5001)
         self.assertEqual(row["author_name"], "Иван Кайтер")
         self.assertEqual(row["kind"], "thickness")
-        self.assertEqual(row["value"], 10.0)
+        self.assertEqual(row["value"], 6.0)
         self.assertEqual(row["value2"], 2.0)
-        self.assertEqual(row["value3"], 3.0)
+        self.assertEqual(row["value3"], 1.0)
         self.assertEqual(row["photo_url"], f"/media/ice/{row['id']}.jpg")
         self.assertTrue((get_ice_media_dir() / f"{row['id']}.jpg").is_file())
 
@@ -566,6 +566,66 @@ class TestIceVkBotAndEvents(unittest.TestCase):
                 # Admin deletion cleans up local jpg file
                 handle_message(mock_vk, mock_upload, {"object": {"message": {"text": f"/лед удалить {rep_id}", "peer_id": 777001, "from_id": 777001}}})
                 self.assertFalse(os.path.exists(saved_file))
+
+    def test_l4_privacy_first_name_only_and_no_peer_id_in_public_api_or_html(self):
+        """Verifies L4: public API/web shows only first name (or 'Райдер') and never leaks peer_id or surname."""
+        import time
+        from fastapi.testclient import TestClient
+        from app import app
+        from db import save_ice_report
+        from services.ice_data import get_spot_ice_detail
+
+        self._clear_reports_and_subs()
+        conn = get_connection()
+        has_rows = conn.execute("SELECT COUNT(*) FROM ice_inputs WHERE spot_id='polyana'").fetchone()[0]
+        conn.close()
+        if has_rows == 0:
+            TestIceDataPipeline().test_fetch_parse_refresh_and_recompute_with_mocked_open_meteo()
+
+        now_ts = int(time.time())
+        save_ice_report("polyana", 5101, "Иван Кайтер", now_ts - 120, "thickness", 10.0)
+        save_ice_report("polyana", 5102, None, now_ts - 60, "thickness", 10.5)
+        save_ice_report("polyana", 5103, "Участник", now_ts, "water_temp", 2.0)
+
+        # Force recompute via HTTP API
+        client = TestClient(app)
+        resp = client.get("/api/spots/polyana/ice")
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("peer_id", resp.text)
+        self.assertNotIn("Кайтер", resp.text)
+        self.assertNotIn("5101", resp.text)
+
+        payload = resp.json()
+        reports = payload["reports"]
+        self.assertEqual(len(reports), 3)
+        for rep in reports:
+            self.assertNotIn("peer_id", rep)
+        self.assertEqual([r["author_name"] for r in reports], ["Райдер", "Райдер", "Иван"])
+        if payload.get("status") and payload["status"].get("report"):
+            self.assertNotIn("peer_id", payload["status"]["report"])
+            self.assertEqual(payload["status"]["report"]["author_name"], "Райдер")
+
+        resp_all = client.get("/api/ice")
+        self.assertEqual(resp_all.status_code, 200)
+        self.assertNotIn("peer_id", resp_all.text)
+        self.assertNotIn("Кайтер", resp_all.text)
+
+        # Fallback branch when ice_state is absent must also strip peer_id & surnames
+        conn = get_connection()
+        conn.execute("DELETE FROM ice_state WHERE spot_id='polyana'")
+        conn.commit()
+        conn.close()
+        detail_fallback = get_spot_ice_detail("polyana", allow_fetch=False)
+        for rep in detail_fallback["reports"]:
+            self.assertNotIn("peer_id", rep)
+        self.assertEqual([r["author_name"] for r in detail_fallback["reports"]], ["Райдер", "Райдер", "Иван"])
+        self._clear_reports_and_subs()
+
+        # Web page must not expose vk.com/id links or peer_id references in reports feed
+        html = client.get("/").text
+        self.assertNotIn("vk.com/id", html)
+        self.assertNotIn("rep.peer_id", html)
+        self.assertIn("'Райдер'", html)
 
 
 if __name__ == "__main__":

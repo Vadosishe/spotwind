@@ -1817,19 +1817,10 @@
 
             const right = document.createElement('span');
             right.className = 'flex items-center gap-2 shrink-0 text-[11px] text-slate-400';
-            if (rep.peer_id && rep.peer_id > 0) {
-              const a = document.createElement('a');
-              a.href = `https://vk.com/id${rep.peer_id}`;
-              a.target = '_blank';
-              a.rel = 'noopener';
-              a.className = 'text-sky-400 hover:underline';
-              a.textContent = rep.author_name || `id${rep.peer_id}`;
-              right.appendChild(a);
-            } else {
-              const sp = document.createElement('span');
-              sp.textContent = rep.author_name || 'Датчик';
-              right.appendChild(sp);
-            }
+            const authorSpan = document.createElement('span');
+            authorSpan.className = 'text-slate-300';
+            authorSpan.textContent = rep.author_name || 'Райдер';
+            right.appendChild(authorSpan);
             if (rep.photo_url) {
               const pLink = document.createElement('a');
               pLink.href = rep.photo_url;

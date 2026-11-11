@@ -34,6 +34,7 @@ from db import (
     add_user_subscription,
     remove_user_subscription,
     get_subscribed_chats,
+    get_ice_reports,
     save_ice_report,
     update_ice_report_photo_url,
     delete_ice_report,
@@ -740,13 +741,15 @@ def format_spot_ice_detail_text(detail: Dict[str, Any]) -> str:
     if bias:
         lines.append(f"🌡 Смещение моделей Т_возд к датчику: {bias['mean_bias_c']:+.1f} °C")
 
-    reports = detail.get("reports") or []
+    spot_id_str = detail.get("spot_id")
+    reports = get_ice_reports(spot_id_str, limit=3) if spot_id_str else (detail.get("reports") or [])
     if reports:
         lines.append("\n📋 Последние замеры:")
         for rep in reports[:3]:
             pid = rep.get("peer_id", 0)
             aname = rep.get("author_name") or f"id{pid}"
             author_link = f"[id{pid}|{aname}]" if pid else aname
+            time_msk = rep.get("time_msk") or msk_from_timestamp(int(rep["reported_at"])).strftime("%d.%m %H:%M")
             kind = rep.get("kind")
             if kind == "thickness":
                 v_str = f"{rep['value']:.1f} см"
@@ -764,7 +767,7 @@ def format_spot_ice_detail_text(detail: Dict[str, Any]) -> str:
                 v_str = "шуга"
             photo_suffix = " 📷" if rep.get("photo_url") else ""
             id_prefix = f"#{rep['id']} " if rep.get("id") else ""
-            lines.append(f"• {id_prefix}{rep['time_msk']}: {v_str} — {author_link}{photo_suffix}")
+            lines.append(f"• {id_prefix}{time_msk}: {v_str} — {author_link}{photo_suffix}")
 
     lines.append(f"\n⚠️ {detail.get('disclaimer', DISCLAIMER_TEXT)}")
     return "\n".join(lines)

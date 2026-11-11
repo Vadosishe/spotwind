@@ -5,6 +5,7 @@ builder for water temperature and ice thickness monitoring.
 
 import urllib.request
 import json
+import re
 import time
 import datetime
 import logging
@@ -309,6 +310,41 @@ def recompute_spot_ice(spot: Dict[str, Any], now_ts: Optional[int] = None) -> Op
     )
 
 
+def _format_public_author_name(raw_name: Optional[str]) -> str:
+    """Returns first name only for public API/web UI, or 'Райдер' if absent/anonymous."""
+    name = (raw_name or "").strip()
+    if not name:
+        return "Райдер"
+    first = name.split()[0]
+    if not first or re.fullmatch(r"id\d+", first, re.IGNORECASE) or first.lower() in ("участник", "аноним"):
+        return "Райдер"
+    return first
+
+
+def _format_public_reports(
+    reports: List[Dict[str, Any]],
+    spot_id: Optional[str] = None,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """Formats ice reports for public API/website without peer_id or surname."""
+    formatted: List[Dict[str, Any]] = []
+    for rep in reports[:limit]:
+        r_dt = msk_from_timestamp(int(rep["reported_at"]))
+        formatted.append({
+            "id": rep.get("id"),
+            "spot_id": rep.get("spot_id") or spot_id,
+            "author_name": _format_public_author_name(rep.get("author_name")),
+            "reported_at": int(rep["reported_at"]),
+            "time_msk": r_dt.strftime("%d.%m %H:%M"),
+            "kind": rep.get("kind"),
+            "value": rep.get("value"),
+            "value2": rep.get("value2"),
+            "value3": rep.get("value3"),
+            "photo_url": rep.get("photo_url"),
+        })
+    return formatted
+
+
 def _assemble_spot_ice_summary(
     spot: Dict[str, Any],
     model_results: Dict[str, Dict[str, Any]],
@@ -360,6 +396,8 @@ def _assemble_spot_ice_summary(
         inputs=reference_inputs,
         freeze_date_range=freeze_range,
     )
+    if isinstance(status.get("report"), dict) and status["report"].get("reported_at") is not None:
+        status["report"] = _format_public_reports([status["report"]], spot_id=spot_id, limit=1)[0]
 
     # Combine hourly series across models for chart rendering (-7d..+7d)
     by_time: Dict[str, List[Dict[str, Any]]] = {}
@@ -402,22 +440,7 @@ def _assemble_spot_ice_summary(
             "reach_15_time": mr.get("reach_15_time"),
         }
 
-    formatted_reports = []
-    for rep in reports[:10]:
-        r_dt = msk_from_timestamp(int(rep["reported_at"]))
-        formatted_reports.append({
-            "id": rep.get("id"),
-            "spot_id": spot_id,
-            "peer_id": rep.get("peer_id"),
-            "author_name": rep.get("author_name") or f"id{rep.get('peer_id')}",
-            "reported_at": int(rep["reported_at"]),
-            "time_msk": r_dt.strftime("%d.%m %H:%M"),
-            "kind": rep.get("kind"),
-            "value": rep.get("value"),
-            "value2": rep.get("value2"),
-            "value3": rep.get("value3"),
-            "photo_url": rep.get("photo_url"),
-        })
+    formatted_reports = _format_public_reports(reports, spot_id=spot_id, limit=10)
 
     return {
         "spot_id": spot_id,
@@ -523,7 +546,7 @@ def get_spot_ice_detail(spot_id: str, allow_fetch: bool = False) -> Optional[Dic
             "status": None,
             "current": None,
             "models": {},
-            "reports": get_ice_reports(spot_id, limit=10),
+            "reports": _format_public_reports(get_ice_reports(spot_id, limit=10), spot_id=spot_id),
             "series": [],
             "disclaimer": DISCLAIMER_TEXT,
             "message": "Данные по льду обновляются, попробуйте через минуту.",
