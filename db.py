@@ -335,6 +335,16 @@ def get_max_station_timestamp(station_id: str) -> int:
         return int(res[0])
     return 0
 
+def get_latest_forecast_fetch_time() -> int:
+    conn = get_connection()
+    cursor = conn.cursor()
+    cursor.execute("SELECT MAX(fetch_time) FROM forecast_snapshots")
+    res = cursor.fetchone()
+    conn.close()
+    if res and res[0]:
+        return int(res[0])
+    return 0
+
 def save_forecasts(spot_id: str, fetch_time: int, forecasts: List[Dict[str, Any]]):
     conn = get_connection()
     cursor = conn.cursor()

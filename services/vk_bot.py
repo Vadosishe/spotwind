@@ -1341,9 +1341,16 @@ def run_vk_bot():
     except Exception as e:
         logger.error(f"VK Bot crashed or failed to authenticate: {e}", exc_info=True)
 
+_VK_BOT_THREAD: Optional[threading.Thread] = None
+
+def is_vk_bot_alive() -> bool:
+    return _VK_BOT_THREAD is not None and _VK_BOT_THREAD.is_alive()
+
 def start_vk_bot_thread() -> threading.Thread:
+    global _VK_BOT_THREAD
     thread = threading.Thread(target=run_vk_bot, daemon=True, name="VKBotThread")
     thread.start()
+    _VK_BOT_THREAD = thread
     return thread
 
 if __name__ == "__main__":

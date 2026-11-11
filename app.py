@@ -1,11 +1,12 @@
 import os
 import sys
+import time
 import secrets
 import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Response, Query, HTTPException, Header
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -16,13 +17,13 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from config import load_spots, get_spot_by_id, get_default_spot, STATION_POLL_INTERVAL_MINUTES, FORECAST_POLL_INTERVAL_MINUTES
-from db import init_db, get_latest_station_reading, get_station_history, purge_old_data
+from db import init_db, get_latest_station_reading, get_station_history, purge_old_data, get_max_station_timestamp, get_latest_forecast_fetch_time
 from services.station_collector import collect_all_stations
 from services.forecast_service import update_spot_forecast, update_all_forecasts
 from services.chart_generator import generate_forecast_chart, generate_history_analysis_chart
 from services.model_evaluator import evaluate_models_for_spot, record_all_daily_model_accuracy
 from services.gear_calculator import calculate_gear_sizes
-from services.vk_bot import start_vk_bot_thread
+from services.vk_bot import start_vk_bot_thread, is_vk_bot_alive
 from services.alert_service import check_all_live_spikes, check_all_evening_forecasts
 from services.water_level_service import fetch_water_level_online, get_water_level_summary
 
@@ -201,3 +202,64 @@ def get_gear_recommendations(wind: float = Query(..., ge=1.0, le=40.0), weight: 
 @app.get("/api/water_level")
 def get_water_level_endpoint():
     return get_water_level_summary()
+
+@app.get("/health")
+@app.head("/health")
+def healthcheck():
+    """System healthcheck: station data age, forecast fetch age, and VK bot thread status."""
+    now_ts = int(time.time())
+    station_max_age = int(os.getenv("HEALTH_STATION_MAX_AGE_SEC", "1800"))
+    metar_max_age = int(os.getenv("HEALTH_METAR_MAX_AGE_SEC", "5400"))
+    forecast_max_age = int(os.getenv("HEALTH_FORECAST_MAX_AGE_SEC", "7200"))
+
+    station_ids = sorted({s.get("station_id") for s in load_spots() if s.get("station_id")})
+    stations_status = {}
+    issues = []
+
+    for sid in station_ids:
+        max_age = metar_max_age if (sid.isalpha() and len(sid) == 4) else station_max_age
+        last_ts = get_max_station_timestamp(sid)
+        age = max(0, now_ts - last_ts) if last_ts > 0 else None
+        healthy = (age is not None) and (age <= max_age)
+        stations_status[sid] = {
+            "last_timestamp": last_ts if last_ts > 0 else None,
+            "age_seconds": age,
+            "max_age_seconds": max_age,
+            "healthy": healthy
+        }
+        if not healthy:
+            issues.append(f"station:{sid}")
+
+    last_fc_ts = get_latest_forecast_fetch_time()
+    fc_age = max(0, now_ts - last_fc_ts) if last_fc_ts > 0 else None
+    fc_healthy = (fc_age is not None) and (fc_age <= forecast_max_age)
+    if not fc_healthy:
+        issues.append("forecast")
+
+    from services import vk_bot
+    import config
+    vk_enabled = bool(getattr(vk_bot, "VK_GROUP_TOKEN", "") or getattr(config, "VK_GROUP_TOKEN", ""))
+    vk_alive = is_vk_bot_alive()
+    vk_healthy = (not vk_enabled) or vk_alive
+    if not vk_healthy:
+        issues.append("vk_bot")
+
+    payload = {
+        "status": "ok" if not issues else "degraded",
+        "timestamp": now_ts,
+        "stations": stations_status,
+        "forecast": {
+            "last_fetch_timestamp": last_fc_ts if last_fc_ts > 0 else None,
+            "age_seconds": fc_age,
+            "max_age_seconds": forecast_max_age,
+            "healthy": fc_healthy
+        },
+        "vk_bot": {
+            "enabled": vk_enabled,
+            "alive": vk_alive,
+            "healthy": vk_healthy
+        },
+        "issues": issues
+    }
+    status_code = 200 if not issues else 503
+    return JSONResponse(status_code=status_code, content=payload)

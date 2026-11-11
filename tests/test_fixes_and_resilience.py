@@ -728,5 +728,56 @@ class TestFixesAndResilience(unittest.TestCase):
             self.assertEqual(len(res), 1)
         forecast_service.FORECAST_CACHE.pop("polyana", None)
 
+    def test_healthcheck_endpoint(self):
+        """Verifies P3.3: GET /health reports station ages, forecast fetch age, VK status and returns 503 if degraded."""
+        from db import save_station_readings_batch, save_forecasts, get_connection
+        from services import vk_bot
+        import config
+
+        client = TestClient(app)
+        now_ts = int(time.time())
+
+        # Clean tables before testing health states
+        conn = get_connection()
+        conn.execute("DELETE FROM station_readings")
+        conn.execute("DELETE FROM forecast_snapshots")
+        conn.commit()
+        conn.close()
+
+        # Empty DB -> 503 degraded
+        resp_empty = client.get("/health")
+        self.assertEqual(resp_empty.status_code, 503)
+        self.assertEqual(resp_empty.json()["status"], "degraded")
+        self.assertIn("forecast", resp_empty.json()["issues"])
+
+        # Seed fresh station readings for all configured stations + fresh forecast
+        for sid in ["0064", "0340", "ULWC"]:
+            save_station_readings_batch(sid, [{"timestamp": now_ts - 60, "wind_avg": 5.0, "wind_max": 7.0, "wind_dir": 180.0}])
+        save_forecasts("polyana", now_ts - 60, [{"target_time": "2026-11-15T12:00", "model": "ecmwf_ifs025", "wind_speed": 6.0, "wind_gust": 8.0, "wind_dir": 180.0}])
+
+        # With VK disabled -> 200 ok
+        resp_ok = client.get("/health")
+        self.assertEqual(resp_ok.status_code, 200)
+        data_ok = resp_ok.json()
+        self.assertEqual(data_ok["status"], "ok")
+        self.assertEqual(data_ok["issues"], [])
+        self.assertIn("0340", data_ok["stations"])
+        self.assertTrue(data_ok["forecast"]["healthy"])
+
+        # When VK token configured but bot thread dead -> 503
+        with patch.object(vk_bot, "VK_GROUP_TOKEN", "dummy_tok"), \
+             patch.object(config, "VK_GROUP_TOKEN", "dummy_tok"), \
+             patch("app.is_vk_bot_alive", return_value=False):
+            resp_vk_dead = client.get("/health")
+            self.assertEqual(resp_vk_dead.status_code, 503)
+            self.assertIn("vk_bot", resp_vk_dead.json()["issues"])
+
+        # When VK token configured and bot thread alive -> 200
+        with patch.object(vk_bot, "VK_GROUP_TOKEN", "dummy_tok"), \
+             patch.object(config, "VK_GROUP_TOKEN", "dummy_tok"), \
+             patch("app.is_vk_bot_alive", return_value=True):
+            resp_vk_ok = client.get("/health")
+            self.assertEqual(resp_vk_ok.status_code, 200)
+
 if __name__ == "__main__":
     unittest.main()
