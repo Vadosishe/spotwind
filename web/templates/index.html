@@ -284,6 +284,90 @@
 
     </div>
 
+    <!-- Ice & Water Monitoring Card -->
+    <div id="iceWaterCard" class="bg-slate-900 border border-slate-800 rounded-xl p-4 sm:p-5 shadow-sm space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-base">❄️</span>
+          <h3 class="text-sm sm:text-base font-bold text-white">Лёд и вода</h3>
+          <span id="iceStatusBadge" class="text-xs px-2.5 py-0.5 rounded-md font-semibold bg-slate-800 text-slate-300 border border-slate-700">Загрузка...</span>
+          <span id="iceSourceTag" class="text-[11px] px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800">модель</span>
+        </div>
+        <div id="iceMilestonesText" class="text-xs text-slate-400"></div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+        <!-- Metrics & Progress -->
+        <div class="lg:col-span-5 space-y-3">
+          <div class="grid grid-cols-2 gap-2.5">
+            <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/70">
+              <div class="text-[11px] text-slate-400 uppercase font-medium" id="icePrimaryLabel">Темп. воды / Лёд</div>
+              <div class="text-2xl font-bold text-sky-300 my-0.5" id="icePrimaryValue">—</div>
+              <div class="text-[11px] text-slate-400" id="icePrimaryRange">—</div>
+            </div>
+            <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/70">
+              <div class="text-[11px] text-slate-400 uppercase font-medium">Структура / Снег</div>
+              <div class="text-sm font-semibold text-slate-200 my-1" id="iceStructureText">—</div>
+              <div class="text-[11px] text-slate-400" id="iceBearLoadText">—</div>
+            </div>
+          </div>
+
+          <div id="iceAdviceText" class="text-xs text-slate-300 leading-relaxed bg-slate-950/40 p-2.5 rounded-lg border border-slate-800/60"></div>
+
+          <div id="iceSlushBanner" class="hidden text-xs rounded-lg p-2 bg-amber-950/50 border border-amber-800/70 text-amber-300 flex items-center gap-2">
+            <span>⚠️</span><span>Наледь / мокрый снег на льду</span>
+          </div>
+
+          <!-- Progress Bar toward 15 cm -->
+          <div class="bg-slate-950/60 p-3 rounded-lg border border-slate-800/70 space-y-1.5">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="text-slate-400 font-medium">Прогресс толщины к 15 см (<span id="iceProgressSourceLabel">модель</span>)</span>
+              <span class="font-bold text-slate-200" id="iceProgressVal">0 / 15 см</span>
+            </div>
+            <div class="relative w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+              <div id="iceProgressBar" class="h-full bg-sky-500 transition-all duration-300" style="width: 0%"></div>
+              <div class="absolute top-0 bottom-0 w-0.5 bg-amber-400/80" style="left: 46.7%" title="7 см — первый лёд"></div>
+            </div>
+            <div class="flex justify-between text-[10px] text-slate-500">
+              <span>0 см</span>
+              <span>7 см (пеший)</span>
+              <span>15 см (сноукайт при замере)</span>
+            </div>
+          </div>
+
+          <div id="iceTempBiasNote" class="hidden text-[11px] text-slate-400"></div>
+
+          <!-- Reports Feed -->
+          <div class="bg-slate-950/50 p-3 rounded-lg border border-slate-800/60 space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-semibold text-slate-300">Лента замеров райдеров</span>
+              <span class="text-[11px] text-slate-500">/лед &lt;см&gt; &lt;спот&gt; в VK</span>
+            </div>
+            <div id="iceReportsFeed" class="space-y-1.5 text-xs text-slate-400 max-h-36 overflow-y-auto">
+              <div>Замеров пока нет</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chart: T_w -> Thickness -->
+        <div class="lg:col-span-7 bg-slate-950/50 p-3 rounded-lg border border-slate-800/70 space-y-2">
+          <div class="flex items-center justify-between text-xs text-slate-400">
+            <span class="font-semibold text-slate-300">Динамика воды и льда (-7д / +7д)</span>
+            <span class="text-[11px]">T воды (°C) → Эфф. толщина (см)</span>
+          </div>
+          <div class="h-[250px] sm:h-[280px] w-full relative">
+            <canvas id="iceWaterChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mandatory Safety Disclaimer -->
+      <div class="text-[11px] text-amber-300/90 bg-amber-950/25 border border-amber-800/40 rounded-lg px-3 py-2 flex items-center gap-2">
+        <i class="fa-solid fa-triangle-exclamation text-amber-400 shrink-0"></i>
+        <span id="iceDisclaimerText">Толщина неоднородна: течения, устья, камыши, промоины. Модель — не замер. Проверяйте пешнёй, берите спасалки.</span>
+      </div>
+    </div>
+
     <!-- Clean Tabs Navigation (Scrollable on mobile) -->
     <div class="border-b border-slate-800 flex items-center gap-2 sm:gap-6 overflow-x-auto whitespace-nowrap scrollbar-none pb-px text-xs sm:text-sm font-medium">
       <button onclick="switchTab('forecast')" id="tabBtnForecast" class="pb-2.5 px-1 border-b-2 border-sky-500 text-sky-400 shrink-0 font-semibold flex items-center gap-1.5">
@@ -847,6 +931,7 @@
       loadCurrentStation(spotId);
       loadForecast(spotId);
       loadAccuracy(spotId);
+      loadIceStatus(spotId);
       if (typeof updateActiveMapPin === 'function') updateActiveMapPin();
     }
 
@@ -1596,6 +1681,259 @@
     }
 
     let selectedSubSpeed = 6.8;
+
+    let iceWaterChartInstance = null;
+
+    async function loadIceStatus(spotId) {
+      const card = document.getElementById('iceWaterCard');
+      if (!card) return;
+      try {
+        const resp = await fetch(`/api/spots/${spotId}/ice`);
+        if (!resp.ok) {
+          card.classList.add('hidden');
+          return;
+        }
+        const data = await resp.json();
+        if (!data || data.enabled === false) {
+          card.classList.add('hidden');
+          return;
+        }
+        card.classList.remove('hidden');
+
+        if (data.disclaimer) {
+          document.getElementById('iceDisclaimerText').textContent = data.disclaimer;
+        }
+
+        const st = data.status;
+        const cur = data.current;
+        if (!st || !cur) {
+          document.getElementById('iceStatusBadge').textContent = 'Обновляется...';
+          document.getElementById('iceAdviceText').textContent = data.message || 'Данные по льду собираются.';
+          return;
+        }
+
+        const badgeEl = document.getElementById('iceStatusBadge');
+        badgeEl.textContent = st.label;
+        const badgeStyles = {
+          green: 'bg-emerald-950 text-emerald-300 border-emerald-700',
+          yellow: 'bg-amber-950 text-amber-300 border-amber-700',
+          red: 'bg-rose-950 text-rose-300 border-rose-700',
+          amber: 'bg-amber-950 text-amber-300 border-amber-700',
+          blue: 'bg-sky-950 text-sky-300 border-sky-700',
+        };
+        badgeEl.className = `text-xs px-2.5 py-0.5 rounded-md font-semibold border ${badgeStyles[st.color] || 'bg-slate-800 text-slate-300 border-slate-700'}`;
+
+        const srcLabel = st.source || 'модель';
+        const srcTagEl = document.getElementById('iceSourceTag');
+        srcTagEl.textContent = srcLabel;
+        srcTagEl.className = srcLabel === 'замер'
+          ? 'text-[11px] px-2 py-0.5 rounded bg-emerald-950/70 text-emerald-300 border border-emerald-700/70 font-semibold'
+          : 'text-[11px] px-2 py-0.5 rounded bg-slate-950 text-slate-400 border border-slate-800';
+        document.getElementById('iceProgressSourceLabel').textContent = srcLabel;
+
+        document.getElementById('iceAdviceText').textContent = st.advice;
+
+        const isWater = cur.phase === 'A' || cur.phase === 'shuga';
+        if (isWater) {
+          document.getElementById('icePrimaryLabel').textContent = 'Темп. воды T_w';
+          document.getElementById('icePrimaryValue').textContent = `${cur.t_w.toFixed(1)} °C`;
+          document.getElementById('icePrimaryValue').className = 'text-2xl font-bold text-sky-300 my-0.5';
+          const twr = cur.t_w_range || [cur.t_w, cur.t_w];
+          document.getElementById('icePrimaryRange').textContent = `Модели: ${twr[0].toFixed(1)}..${twr[1].toFixed(1)} °C`;
+          document.getElementById('iceStructureText').textContent = cur.phase === 'shuga' ? 'Шуга / забереги' : 'Открытая вода';
+          document.getElementById('iceBearLoadText').textContent = 'Лёд отсутствует';
+        } else {
+          document.getElementById('icePrimaryLabel').textContent = 'Эфф. толщина льда';
+          document.getElementById('icePrimaryValue').textContent = `${cur.h_eff_cm.toFixed(1)} см`;
+          document.getElementById('icePrimaryValue').className = 'text-2xl font-bold text-emerald-300 my-0.5';
+          const her = cur.h_eff_range_cm || [cur.h_eff_cm, cur.h_eff_cm];
+          document.getElementById('icePrimaryRange').textContent = `Модели: ${her[0].toFixed(1)}..${her[1].toFixed(1)} см`;
+          document.getElementById('iceStructureText').textContent = `Чёрн ${cur.h_black_cm.toFixed(1)} / Бел ${cur.h_white_cm.toFixed(1)} · Снег ${cur.h_s_cm.toFixed(1)} см`;
+          document.getElementById('iceBearLoadText').textContent = `Несущая (Голд): ~${Math.round(cur.bear_kg || 0)} кг`;
+        }
+
+        const slushBanner = document.getElementById('iceSlushBanner');
+        if (cur.slush_note) slushBanner.classList.remove('hidden');
+        else slushBanner.classList.add('hidden');
+
+        // Progress bar toward 15 cm
+        const effCm = cur.h_eff_cm || 0;
+        const pct = Math.min(100, Math.max(0, (effCm / 15.0) * 100.0));
+        const pBar = document.getElementById('iceProgressBar');
+        pBar.style.width = `${pct.toFixed(1)}%`;
+        pBar.className = effCm >= 15 && st.color === 'green'
+          ? 'h-full bg-emerald-500 transition-all duration-300'
+          : (effCm >= 7 ? 'h-full bg-amber-400 transition-all duration-300' : 'h-full bg-rose-500 transition-all duration-300');
+        document.getElementById('iceProgressVal').textContent = `${effCm.toFixed(1)} / 15 см`;
+
+        // Milestones
+        const f7 = data.forecast_7d || {};
+        const msParts = [];
+        if (f7.freeze_date_range) msParts.push(`Ледостав: ~${f7.freeze_date_range}`);
+        if (f7.date_7cm_range) msParts.push(`≥7 см: ~${f7.date_7cm_range}`);
+        if (f7.date_15cm_range) msParts.push(`≥15 см: ~${f7.date_15cm_range}`);
+        document.getElementById('iceMilestonesText').textContent = msParts.join(' · ');
+
+        const biasEl = document.getElementById('iceTempBiasNote');
+        if (data.station_temp_bias) {
+          biasEl.classList.remove('hidden');
+          const bVal = data.station_temp_bias.mean_bias_c;
+          biasEl.textContent = `Смещение T_возд моделей к датчику (${data.station_temp_bias.station_id}): ${bVal >= 0 ? '+' : ''}${bVal} °C`;
+        } else {
+          biasEl.classList.add('hidden');
+        }
+
+        // Reports feed
+        const feedEl = document.getElementById('iceReportsFeed');
+        feedEl.innerHTML = '';
+        const reps = data.reports || [];
+        if (!reps.length) {
+          const emptyDiv = document.createElement('div');
+          emptyDiv.className = 'text-slate-500';
+          emptyDiv.textContent = 'Замеров райдеров пока нет';
+          feedEl.appendChild(emptyDiv);
+        } else {
+          reps.forEach(rep => {
+            const row = document.createElement('div');
+            row.className = 'flex items-center justify-between gap-2 bg-slate-900/80 px-2.5 py-1.5 rounded border border-slate-800/70';
+
+            const left = document.createElement('span');
+            left.className = 'text-slate-300';
+            let desc = '';
+            if (rep.kind === 'thickness') {
+              desc = `${rep.value} см`;
+              if (rep.value2) desc += ` (бел. ${rep.value2})`;
+              if (rep.value3) desc += `, снег ${rep.value3}`;
+            } else if (rep.kind === 'water_temp') {
+              desc = `вода ${rep.value} °C`;
+            } else if (rep.kind === 'open_water') {
+              desc = 'открытая вода';
+            } else if (rep.kind === 'shore_ice') {
+              desc = 'забереги';
+            } else {
+              desc = 'шуга';
+            }
+            left.textContent = `${rep.time_msk} · ${desc}`;
+
+            const right = document.createElement('span');
+            right.className = 'flex items-center gap-2 shrink-0 text-[11px] text-slate-400';
+            if (rep.peer_id && rep.peer_id > 0) {
+              const a = document.createElement('a');
+              a.href = `https://vk.com/id${rep.peer_id}`;
+              a.target = '_blank';
+              a.rel = 'noopener';
+              a.className = 'text-sky-400 hover:underline';
+              a.textContent = rep.author_name || `id${rep.peer_id}`;
+              right.appendChild(a);
+            } else {
+              const sp = document.createElement('span');
+              sp.textContent = rep.author_name || 'Датчик';
+              right.appendChild(sp);
+            }
+            if (rep.photo_url) {
+              const pLink = document.createElement('a');
+              pLink.href = rep.photo_url;
+              pLink.target = '_blank';
+              pLink.rel = 'noopener';
+              pLink.className = 'text-amber-300 hover:underline';
+              pLink.textContent = '📷 Фото';
+              right.appendChild(pLink);
+            }
+
+            row.appendChild(left);
+            row.appendChild(right);
+            feedEl.appendChild(row);
+          });
+        }
+
+        renderIceWaterChart(data.series || []);
+      } catch (e) {
+        console.error('Error loading ice status:', e);
+      }
+    }
+
+    function renderIceWaterChart(series) {
+      const canvas = document.getElementById('iceWaterChart');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (iceWaterChartInstance) iceWaterChartInstance.destroy();
+      if (!series || !series.length) return;
+
+      const sampled = series.filter((_, idx) => idx % 3 === 0 || idx === series.length - 1);
+      const labels = sampled.map(p => parseTargetTime(p.time));
+
+      iceWaterChartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          datasets: [
+            {
+              label: 'T воды (°C)',
+              yAxisID: 'yTemp',
+              data: sampled.map((p, i) => ({ x: labels[i], y: p.t_w_mid })),
+              borderColor: '#38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.12)',
+              borderWidth: 2.0,
+              pointRadius: 0,
+              tension: 0.25,
+              fill: true,
+            },
+            {
+              label: 'Толщина эфф. (см)',
+              yAxisID: 'yIce',
+              data: sampled.map((p, i) => ({ x: labels[i], y: p.h_eff_mid_cm })),
+              borderColor: '#10b981',
+              backgroundColor: 'rgba(16, 185, 129, 0.14)',
+              borderWidth: 2.3,
+              pointRadius: 0,
+              tension: 0.25,
+              fill: true,
+            },
+            {
+              label: 'Макс. оценка (см)',
+              yAxisID: 'yIce',
+              data: sampled.map((p, i) => ({ x: labels[i], y: p.h_eff_max_cm })),
+              borderColor: 'rgba(16, 185, 129, 0.35)',
+              borderDash: [4, 4],
+              borderWidth: 1.0,
+              pointRadius: 0,
+              fill: false,
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          interaction: { mode: 'index', intersect: false },
+          scales: {
+            x: {
+              type: 'time',
+              time: { unit: 'day', displayFormats: { day: 'dd.MM' } },
+              grid: { color: '#1e293b' },
+              ticks: { color: '#94a3b8', font: { size: 10 } }
+            },
+            yTemp: {
+              type: 'linear',
+              position: 'left',
+              grid: { color: '#1e293b' },
+              ticks: { color: '#38bdf8', font: { size: 10 } },
+              title: { display: true, text: 'T воды (°C)', color: '#38bdf8', font: { size: 10 } }
+            },
+            yIce: {
+              type: 'linear',
+              position: 'right',
+              min: 0,
+              suggestedMax: 18,
+              grid: { drawOnChartArea: false },
+              ticks: { color: '#10b981', font: { size: 10 } },
+              title: { display: true, text: 'Лёд (см)', color: '#10b981', font: { size: 10 } }
+            }
+          },
+          plugins: {
+            legend: { labels: { color: '#cbd5e1', boxWidth: 12, font: { size: 10 } } }
+          }
+        }
+      });
+    }
 
     function openSubModal() {
       const m = document.getElementById('subModal');

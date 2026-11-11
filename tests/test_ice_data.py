@@ -309,6 +309,27 @@ class TestIceVkBotAndEvents(unittest.TestCase):
             notify_ice_report_15cm("polyana", "Поляна", 15.0, "Иван Кайтер", 5001, 999)
             self.assertEqual(mock_dm.call_count, 3)
 
+    def test_web_dashboard_contains_ice_and_water_block(self):
+        """Verifies Step 6: GET / HTML contains the Ice & Water UI card, progress bar, feed, chart and disclaimer."""
+        from fastapi.testclient import TestClient
+        from app import app
+        from services.ice_service import DISCLAIMER_TEXT
+
+        client = TestClient(app)
+        resp = client.get("/")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.text
+        for token in [
+            'id="iceWaterCard"',
+            'id="iceStatusBadge"',
+            'id="iceProgressBar"',
+            'id="iceReportsFeed"',
+            'id="iceWaterChart"',
+            '/api/spots/${spotId}/ice',
+            DISCLAIMER_TEXT,
+        ]:
+            self.assertIn(token, html)
+
 
 if __name__ == "__main__":
     unittest.main()
