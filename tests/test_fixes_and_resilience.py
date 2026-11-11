@@ -336,5 +336,43 @@ class TestFixesAndResilience(unittest.TestCase):
             mock_broadcast.assert_called_once()
             self.assertEqual(LAST_LIVE_ALERTS.get(spot_id), now_ts)
 
+    def test_alert_deduplication_persisted_in_db(self):
+        """Verifies P1.4: alert deduplication is stored in SQLite and persists across in-memory reset."""
+        from db import record_alert, has_alert, get_last_alert_time
+        from services.alert_service import check_evening_tomorrow_forecast, LAST_EVENING_ALERTS
+        spot_id = "polyana"
+        today_key = "2026-11-12"
+        now_ts = int(time.time())
+
+        # 1. First record -> success
+        inserted = record_alert(spot_id, "evening", today_key, now_ts)
+        self.assertTrue(inserted)
+        self.assertTrue(has_alert(spot_id, "evening", today_key))
+        self.assertEqual(get_last_alert_time(spot_id, "evening"), now_ts)
+
+        # 2. Duplicate record -> rejected (False)
+        duplicate = record_alert(spot_id, "evening", today_key, now_ts + 10)
+        self.assertFalse(duplicate)
+
+        # 3. Evening forecast skips when DB already has alert, even if memory dict is cleared
+        LAST_EVENING_ALERTS.clear()
+        mock_forecast = [{
+            "target_time": "2026-11-13T12:00",
+            "consensus": {
+                "wind_speed": 8.0,
+                "wind_gust": 11.0,
+                "wind_dir_compass": "Ю",
+                "agreement_label": "высокое",
+                "shore_safety": {"label": "onshore"}
+            }
+        }]
+        with patch("services.alert_service.get_msk_now") as mock_now, \
+             patch("services.alert_service.update_spot_forecast", return_value=mock_forecast), \
+             patch("services.alert_service.broadcast_alert") as mock_broadcast:
+            mock_now.return_value.date.return_value.strftime.return_value = today_key
+            mock_now.return_value.date.return_value.__add__.return_value.strftime.return_value = "2026-11-13"
+            check_evening_tomorrow_forecast(spot_id)
+            mock_broadcast.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()

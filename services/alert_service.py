@@ -9,7 +9,13 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from config import load_spots, get_spot_by_id, get_msk_now
-from db import get_latest_station_reading, get_station_history
+from db import (
+    get_latest_station_reading,
+    get_station_history,
+    get_last_alert_time,
+    has_alert,
+    record_alert
+)
 from services.forecast_service import update_spot_forecast, dir_to_compass
 from services.chart_generator import generate_forecast_chart
 from services.vk_bot import broadcast_alert
@@ -47,7 +53,7 @@ def check_live_wind_spike(spot_id: str = "polyana"):
         logger.warning(f"Rejecting live spike alert for {spot_id} on anomalous reading: avg={avg_s}, max={max_g}")
         return
 
-    last_ts = LAST_LIVE_ALERTS.get(spot_id, 0)
+    last_ts = max(LAST_LIVE_ALERTS.get(spot_id, 0), get_last_alert_time(spot_id, "live"))
     if (now_ts - last_ts) < 10800:
         return
 
@@ -56,6 +62,8 @@ def check_live_wind_spike(spot_id: str = "polyana"):
         prev = history[-4:-1]
         past_avg = sum(h["wind_avg"] for h in prev) / len(prev)
         if past_avg < 5.0 and avg_s >= 5.5:
+            if not record_alert(spot_id, "live", str(now_ts), now_ts):
+                return
             LAST_LIVE_ALERTS[spot_id] = now_ts
             compass = dir_to_compass(direction)
             msg = (
@@ -88,7 +96,7 @@ def check_evening_tomorrow_forecast(spot_id: str = "polyana"):
     today_date = get_msk_now().date()
     today_str = today_date.strftime("%Y-%m-%d")
     last_date = LAST_EVENING_ALERTS.get(spot_id)
-    if last_date == today_str:
+    if last_date == today_str or has_alert(spot_id, "evening", today_str):
         return
 
     f_data = update_spot_forecast(spot_id)
@@ -106,6 +114,9 @@ def check_evening_tomorrow_forecast(spot_id: str = "polyana"):
 
     max_day_speed = max(r["consensus"]["wind_speed"] for r in tomorrow_hours)
     if max_day_speed >= 6.0:
+        now_ts = int(time.time())
+        if not record_alert(spot_id, "evening", today_str, now_ts):
+            return
         LAST_EVENING_ALERTS[spot_id] = today_str
         best_hour = max(tomorrow_hours, key=lambda r: r["consensus"]["wind_speed"])
         c = best_hour["consensus"]

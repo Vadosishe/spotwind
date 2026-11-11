@@ -102,6 +102,19 @@ def init_db():
         );
     """)
 
+    # Alert deduplication log
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS alert_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            spot_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            sent_at INTEGER NOT NULL,
+            key TEXT NOT NULL,
+            UNIQUE(spot_id, kind, key)
+        );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_alert_log ON alert_log(spot_id, kind, sent_at DESC);")
+
     conn.commit()
     conn.close()
 
@@ -341,4 +354,53 @@ def get_water_level_history(days: int = 60) -> List[Dict[str, Any]]:
     except Exception as e:
         logger.error(f"Error getting water level history: {e}")
         return []
+
+def get_last_alert_time(spot_id: str, kind: str) -> int:
+    """Returns timestamp of latest sent alert of given kind for a spot, or 0."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT MAX(sent_at) as max_sent FROM alert_log WHERE spot_id = ? AND kind = ?", (spot_id, kind))
+        row = cursor.fetchone()
+        conn.close()
+        if row and row["max_sent"] is not None:
+            return int(row["max_sent"])
+    except Exception as e:
+        logger.error(f"Error querying last alert time: {e}")
+    return 0
+
+def has_alert(spot_id: str, kind: str, key: str) -> bool:
+    """Checks whether an alert with given key was already recorded."""
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("SELECT 1 FROM alert_log WHERE spot_id = ? AND kind = ? AND key = ? LIMIT 1", (spot_id, kind, key))
+        row = cursor.fetchone()
+        conn.close()
+        return row is not None
+    except Exception as e:
+        logger.error(f"Error checking alert existence: {e}")
+        return False
+
+def record_alert(spot_id: str, kind: str, key: str, sent_at: Optional[int] = None) -> bool:
+    """
+    Inserts alert record into alert_log.
+    Returns True if successfully inserted (unique), or False if already recorded.
+    """
+    if sent_at is None:
+        sent_at = int(time.time())
+    try:
+        conn = get_connection()
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT OR IGNORE INTO alert_log (spot_id, kind, sent_at, key)
+            VALUES (?, ?, ?, ?)
+        """, (spot_id, kind, int(sent_at), str(key)))
+        conn.commit()
+        inserted = cursor.rowcount > 0
+        conn.close()
+        return inserted
+    except Exception as e:
+        logger.error(f"Error recording alert: {e}")
+        return False
 
