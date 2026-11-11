@@ -176,6 +176,50 @@ def init_db():
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_lookup ON forecast_verif(spot_id, target_time);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_issued ON forecast_verif(issued_at);")
 
+        # Ice & water temperature inputs, human reports, and cached states
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ice_inputs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spot_id TEXT NOT NULL,
+                model TEXT NOT NULL,
+                time TEXT NOT NULL,
+                t_air REAL,
+                wind REAL,
+                cloud REAL,
+                sw REAL,
+                snowfall_cm REAL,
+                rain_mm REAL,
+                UNIQUE(spot_id, model, time)
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_ice_inputs_lookup ON ice_inputs(spot_id, model, time);")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ice_reports (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spot_id TEXT NOT NULL,
+                peer_id INTEGER NOT NULL,
+                author_name TEXT,
+                reported_at INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                value REAL,
+                value2 REAL,
+                value3 REAL,
+                photo_url TEXT
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_ice_reports_spot ON ice_reports(spot_id, reported_at DESC);")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ice_state (
+                spot_id TEXT NOT NULL,
+                model TEXT NOT NULL,
+                computed_at INTEGER NOT NULL,
+                json TEXT NOT NULL,
+                PRIMARY KEY(spot_id, model)
+            );
+        """)
+
         # One-time migration from subscribed_chats.json if table is empty
         cursor.execute("SELECT COUNT(*) as cnt FROM subscriptions;")
         row = cursor.fetchone()
@@ -634,4 +678,217 @@ def get_subscribed_chats() -> List[int]:
     except Exception as e:
         logger.error(f"Error querying subscribed chats: {e}")
         return []
+
+# --- Ice & Water Monitoring DB Helpers ---
+
+def save_ice_inputs(spot_id: str, model: str, rows: List[Dict[str, Any]]) -> int:
+    """Upserts hourly weather inputs for ice model, overwriting past hours with fresh data."""
+    if not rows:
+        return 0
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            params = [
+                (
+                    spot_id,
+                    model,
+                    str(r["time"]),
+                    float(r["t_air"]) if r.get("t_air") is not None else None,
+                    float(r["wind"]) if r.get("wind") is not None else None,
+                    float(r["cloud"]) if r.get("cloud") is not None else None,
+                    float(r["sw"]) if r.get("sw") is not None else None,
+                    float(r["snowfall_cm"]) if r.get("snowfall_cm") is not None else 0.0,
+                    float(r["rain_mm"]) if r.get("rain_mm") is not None else 0.0,
+                )
+                for r in rows
+            ]
+            cursor.executemany("""
+                INSERT INTO ice_inputs (spot_id, model, time, t_air, wind, cloud, sw, snowfall_cm, rain_mm)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(spot_id, model, time) DO UPDATE SET
+                    t_air = excluded.t_air,
+                    wind = excluded.wind,
+                    cloud = excluded.cloud,
+                    sw = excluded.sw,
+                    snowfall_cm = excluded.snowfall_cm,
+                    rain_mm = excluded.rain_mm
+            """, params)
+            conn.commit()
+            return len(params)
+    except Exception as e:
+        logger.error(f"Error saving ice_inputs for {spot_id}/{model}: {e}")
+        return 0
+
+def get_ice_inputs(spot_id: str, model: str, start_time: Optional[str] = None) -> List[Dict[str, Any]]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            if start_time:
+                cursor.execute("""
+                    SELECT time, t_air, wind, cloud, sw, snowfall_cm, rain_mm
+                    FROM ice_inputs
+                    WHERE spot_id = ? AND model = ? AND time >= ?
+                    ORDER BY time ASC
+                """, (spot_id, model, start_time))
+            else:
+                cursor.execute("""
+                    SELECT time, t_air, wind, cloud, sw, snowfall_cm, rain_mm
+                    FROM ice_inputs
+                    WHERE spot_id = ? AND model = ?
+                    ORDER BY time ASC
+                """, (spot_id, model))
+            return [dict(r) for r in cursor.fetchall()]
+    except Exception as e:
+        logger.error(f"Error getting ice_inputs for {spot_id}/{model}: {e}")
+        return []
+
+def save_ice_report(
+    spot_id: str,
+    peer_id: int,
+    author_name: Optional[str],
+    reported_at: int,
+    kind: str,
+    value: Optional[float] = None,
+    value2: Optional[float] = None,
+    value3: Optional[float] = None,
+    photo_url: Optional[str] = None,
+) -> Optional[int]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO ice_reports (spot_id, peer_id, author_name, reported_at, kind, value, value2, value3, photo_url)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (spot_id, int(peer_id), author_name, int(reported_at), kind, value, value2, value3, photo_url))
+            conn.commit()
+            return cursor.lastrowid
+    except Exception as e:
+        logger.error(f"Error saving ice_report for {spot_id}: {e}")
+        return None
+
+def get_ice_reports(spot_id: str, limit: int = 20, since_ts: Optional[int] = None) -> List[Dict[str, Any]]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            if since_ts is not None:
+                cursor.execute("""
+                    SELECT * FROM ice_reports
+                    WHERE spot_id = ? AND reported_at >= ?
+                    ORDER BY reported_at DESC, id DESC LIMIT ?
+                """, (spot_id, int(since_ts), int(limit)))
+            else:
+                cursor.execute("""
+                    SELECT * FROM ice_reports
+                    WHERE spot_id = ?
+                    ORDER BY reported_at DESC, id DESC LIMIT ?
+                """, (spot_id, int(limit)))
+            return [dict(r) for r in cursor.fetchall()]
+    except Exception as e:
+        logger.error(f"Error getting ice_reports for {spot_id}: {e}")
+        return []
+
+def get_last_user_ice_report_time(peer_id: int, spot_id: str) -> int:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT MAX(reported_at) FROM ice_reports WHERE peer_id = ? AND spot_id = ?",
+                (int(peer_id), spot_id)
+            )
+            row = cursor.fetchone()
+            if row and row[0]:
+                return int(row[0])
+    except Exception as e:
+        logger.error(f"Error checking user ice report rate limit: {e}")
+    return 0
+
+def save_ice_state(spot_id: str, model: str, computed_at: int, state_payload: Dict[str, Any]):
+    try:
+        payload_json = json.dumps(state_payload, ensure_ascii=False)
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO ice_state (spot_id, model, computed_at, json)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(spot_id, model) DO UPDATE SET
+                    computed_at = excluded.computed_at,
+                    json = excluded.json
+            """, (spot_id, model, int(computed_at), payload_json))
+            conn.commit()
+    except Exception as e:
+        logger.error(f"Error saving ice_state for {spot_id}/{model}: {e}")
+
+def get_ice_state(spot_id: str) -> Dict[str, Dict[str, Any]]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT model, computed_at, json FROM ice_state WHERE spot_id = ?", (spot_id,))
+            rows = cursor.fetchall()
+        res = {}
+        for r in rows:
+            try:
+                res[r["model"]] = {
+                    "computed_at": int(r["computed_at"]),
+                    "data": json.loads(r["json"])
+                }
+            except Exception:
+                continue
+        return res
+    except Exception as e:
+        logger.error(f"Error loading ice_state for {spot_id}: {e}")
+        return {}
+
+def get_station_temp_bias(spot_id: str, days: int = 7) -> Optional[Dict[str, Any]]:
+    """
+    Compares model t_air (from ice_inputs) against physical station air temperature
+    for informational bias display (without mixing into physics model).
+    """
+    spot = get_spot_by_id(spot_id)
+    if not spot or not spot.get("station_id"):
+        return None
+    station_id = spot["station_id"]
+    cutoff_ts = int(time.time()) - (days * 86400)
+    now_str = msk_from_timestamp(int(time.time())).strftime("%Y-%m-%dT%H:00")
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT
+                    strftime('%Y-%m-%dT%H:00', datetime(timestamp, 'unixepoch', '+3 hours')) as hour_str,
+                    AVG(temperature) as actual_temp
+                FROM station_readings
+                WHERE station_id = ? AND timestamp >= ? AND temperature IS NOT NULL
+                GROUP BY hour_str
+            """, (station_id, cutoff_ts))
+            actual = {r["hour_str"]: float(r["actual_temp"]) for r in cursor.fetchall() if r["actual_temp"] is not None}
+            if len(actual) < 6:
+                return None
+
+            cursor.execute("""
+                SELECT model, time, t_air
+                FROM ice_inputs
+                WHERE spot_id = ? AND time <= ? AND t_air IS NOT NULL
+            """, (spot_id, now_str))
+            by_model: Dict[str, List[float]] = {}
+            for r in cursor.fetchall():
+                t_val = r["time"]
+                if t_val in actual:
+                    by_model.setdefault(r["model"], []).append(float(r["t_air"]) - actual[t_val])
+            if not by_model:
+                return None
+            model_biases = {m: round(sum(vals) / len(vals), 2) for m, vals in by_model.items() if vals}
+            if not model_biases:
+                return None
+            mean_bias = round(sum(model_biases.values()) / len(model_biases), 2)
+            return {
+                "station_id": station_id,
+                "days": days,
+                "hours_matched": len(actual),
+                "mean_bias_c": mean_bias,
+                "by_model": model_biases,
+            }
+    except Exception as e:
+        logger.error(f"Error computing station temperature bias for {spot_id}: {e}")
+        return None
+
 
