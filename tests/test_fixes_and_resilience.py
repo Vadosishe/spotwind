@@ -1,3 +1,12 @@
+import os
+import tempfile
+
+if "DB_PATH" not in os.environ or not os.environ["DB_PATH"].endswith("test.sqlite3"):
+    _t_db = os.path.join(tempfile.mkdtemp(), "test.sqlite3")
+    os.environ["DB_PATH"] = _t_db
+os.environ["VK_GROUP_TOKEN"] = ""
+os.environ["INTERNAL_PUSH_TOKEN"] = "test_internal_token"
+
 import unittest
 import time
 import datetime
@@ -136,10 +145,17 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertGreater(len(spots), 5)
 
         # 4. Water level
-        r_water = client.get("/api/water-level")
-        self.assertEqual(r_water.status_code, 200)
-        water_data = r_water.json()
-        self.assertIn("level_m", water_data)
+        with patch("services.water_level_service.fetch_water_level_online", return_value={
+            "date": "2026-11-11",
+            "level_cm": 10040,
+            "level_m": 100.40,
+            "delta_24h_cm": -5,
+            "source": "Mock"
+        }):
+            r_water = client.get("/api/water-level")
+            self.assertEqual(r_water.status_code, 200)
+            water_data = r_water.json()
+            self.assertIn("level_m", water_data)
 
     def test_chart_generator_generates_valid_png(self):
         """Ensures generate_forecast_chart produces a valid binary PNG with signature."""

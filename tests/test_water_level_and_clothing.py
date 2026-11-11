@@ -1,3 +1,12 @@
+import os
+import tempfile
+
+if "DB_PATH" not in os.environ or not os.environ["DB_PATH"].endswith("test.sqlite3"):
+    _t_db = os.path.join(tempfile.mkdtemp(), "test.sqlite3")
+    os.environ["DB_PATH"] = _t_db
+os.environ["VK_GROUP_TOKEN"] = ""
+os.environ["INTERNAL_PUSH_TOKEN"] = "test_internal_token"
+
 import sys
 import unittest
 from unittest.mock import patch, MagicMock
