@@ -16,7 +16,7 @@ BASE_DIR = Path(__file__).resolve().parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from config import load_spots, get_spot_by_id, get_default_spot, STATION_POLL_INTERVAL_MINUTES, FORECAST_POLL_INTERVAL_MINUTES
+from config import load_spots, get_spot_by_id, get_default_spot, STATION_POLL_INTERVAL_MINUTES, FORECAST_POLL_INTERVAL_MINUTES, get_ice_media_dir
 from db import init_db, get_latest_station_reading, get_station_history, purge_old_data, get_max_station_timestamp, get_latest_forecast_fetch_time
 from services.station_collector import collect_all_stations
 from services.forecast_service import update_spot_forecast, update_all_forecasts
@@ -256,6 +256,18 @@ def get_spot_ice_endpoint(spot_id: str):
     if not spot:
         raise HTTPException(status_code=404, detail="Spot not found")
     return get_spot_ice_detail(spot_id, allow_fetch=True)
+
+@app.get("/media/ice/{report_id}.jpg")
+def get_ice_media_photo(report_id: int):
+    media_dir = get_ice_media_dir().resolve()
+    photo_path = (media_dir / f"{int(report_id)}.jpg").resolve()
+    if photo_path.parent != media_dir or not photo_path.is_file():
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return Response(
+        content=photo_path.read_bytes(),
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 @app.get("/health")
 @app.head("/health")

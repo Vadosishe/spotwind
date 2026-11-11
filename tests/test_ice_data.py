@@ -218,7 +218,25 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         self.assertIn("Поляна", msg_all)
         self.assertIn(DISCLAIMER_TEXT, msg_all)
 
-        # 2. /лед 10 поляна белый 2 снег 3 + attached photo -> saves report, notifies author, disclaimer, blocks second report <1h
+        # 2. /лед 10 поляна белый 2 снег 3 + attached photo -> downloads, resizes, saves local path, disclaimer, blocks second report <1h
+        import io
+        from PIL import Image
+        from config import get_ice_media_dir
+
+        buf = io.BytesIO()
+        Image.new("RGB", (800, 600), color=(120, 180, 220)).save(buf, format="JPEG")
+        tiny_jpeg = buf.getvalue()
+
+        class _FakeResp:
+            def __init__(self, data: bytes):
+                self._data = data
+            def read(self, _n: int = -1) -> bytes:
+                return self._data
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
         mock_vk.reset_mock()
         ev_rep = {
             "object": {
@@ -230,7 +248,8 @@ class TestIceVkBotAndEvents(unittest.TestCase):
                 }
             }
         }
-        handle_message(mock_vk, mock_upload, ev_rep)
+        with patch("services.vk_bot.urllib.request.urlopen", return_value=_FakeResp(tiny_jpeg)):
+            handle_message(mock_vk, mock_upload, ev_rep)
         msg_rep = mock_vk.messages.send.call_args.kwargs["message"]
         self.assertIn("Иван Кайтер", msg_rep)
         self.assertIn("фото", msg_rep.lower())
@@ -242,7 +261,7 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         msg_rl = mock_vk.messages.send.call_args.kwargs["message"]
         self.assertIn("не чаще 1 замера", msg_rl)
 
-        # Check saved DB row fields
+        # Check saved DB row fields (local URL, not VK CDN)
         conn = get_connection()
         row = conn.execute("SELECT id, peer_id, author_name, kind, value, value2, value3, photo_url FROM ice_reports WHERE spot_id='polyana' ORDER BY id DESC LIMIT 1").fetchone()
         conn.close()
@@ -252,7 +271,8 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         self.assertEqual(row["value"], 10.0)
         self.assertEqual(row["value2"], 2.0)
         self.assertEqual(row["value3"], 3.0)
-        self.assertEqual(row["photo_url"], "https://vk.com/photo_10.jpg")
+        self.assertEqual(row["photo_url"], f"/media/ice/{row['id']}.jpg")
+        self.assertTrue((get_ice_media_dir() / f"{row['id']}.jpg").is_file())
 
         # 3. /лед поляна -> detailed card + uploaded PNG chart + disclaimer + author link + report #id
         mock_vk.reset_mock()
@@ -431,6 +451,121 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         gone = conn.execute("SELECT id FROM ice_reports WHERE id=?", (rep_id,)).fetchone()
         conn.close()
         self.assertIsNone(gone)
+
+    def test_l3_photo_download_resize_max_1280_serve_and_cleanup(self):
+        """Verifies L3: largest VK size downloaded, resized <=1280px JPEG, served via /media/ice/<id>.jpg, no CDN URL stored."""
+        import io
+        import tempfile
+        from unittest.mock import MagicMock
+        from PIL import Image
+        from fastapi.testclient import TestClient
+        from app import app
+        from services.vk_bot import handle_message
+
+        self._clear_reports_and_subs()
+        conn = get_connection()
+        has_rows = conn.execute("SELECT COUNT(*) FROM ice_inputs WHERE spot_id='polyana'").fetchone()[0]
+        conn.close()
+        if has_rows == 0:
+            TestIceDataPipeline().test_fetch_parse_refresh_and_recompute_with_mocked_open_meteo()
+
+        # Build a large 2400x1600 PNG photo to check RGBA/non-JPEG conversion + resize to 1280x853 JPEG
+        buf = io.BytesIO()
+        Image.new("RGBA", (2400, 1600), color=(40, 130, 200, 255)).save(buf, format="PNG")
+        large_bytes = buf.getvalue()
+
+        requested_urls = []
+
+        class _FakeResp:
+            def __init__(self, data: bytes):
+                self._data = data
+            def read(self, _n: int = -1) -> bytes:
+                return self._data
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def _fake_urlopen(req, timeout=15):
+            url = req.full_url if hasattr(req, "full_url") else str(req)
+            requested_urls.append(url)
+            if "fail.jpg" in url:
+                raise RuntimeError("network error")
+            return _FakeResp(large_bytes)
+
+        mock_vk = MagicMock()
+        mock_vk.users.get.return_value = [{"first_name": "Ольга", "last_name": "Сноу"}]
+        mock_upload = MagicMock()
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with patch.dict(os.environ, {"ICE_MEDIA_DIR": tmp_media, "ADMIN_PEER_IDS": "777001"}), \
+                 patch("services.vk_bot.urllib.request.urlopen", side_effect=_fake_urlopen):
+                ev = {
+                    "object": {
+                        "message": {
+                            "text": "/лед 9 поляна",
+                            "peer_id": 9101,
+                            "from_id": 9101,
+                            "attachments": [{
+                                "type": "photo",
+                                "photo": {
+                                    "sizes": [
+                                        {"width": 320, "height": 213, "type": "m", "url": "https://vk.com/small.jpg"},
+                                        {"width": 2400, "height": 1600, "type": "w", "url": "https://vk.com/orig.jpg"},
+                                    ]
+                                },
+                            }],
+                        }
+                    }
+                }
+                handle_message(mock_vk, mock_upload, ev)
+
+                self.assertEqual(requested_urls, ["https://vk.com/orig.jpg"])
+
+                conn = get_connection()
+                row = conn.execute("SELECT id, photo_url FROM ice_reports WHERE spot_id='polyana' AND peer_id=9101").fetchone()
+                conn.close()
+                self.assertIsNotNone(row)
+                rep_id = row["id"]
+                self.assertEqual(row["photo_url"], f"/media/ice/{rep_id}.jpg")
+                self.assertNotIn("vk.com", row["photo_url"])
+
+                saved_file = os.path.join(tmp_media, f"{rep_id}.jpg")
+                self.assertTrue(os.path.isfile(saved_file))
+                with Image.open(saved_file) as saved_img:
+                    self.assertEqual(saved_img.format, "JPEG")
+                    self.assertEqual(max(saved_img.size), 1280)
+                    self.assertEqual(saved_img.size, (1280, 853))
+
+                client = TestClient(app)
+                r_ok = client.get(f"/media/ice/{rep_id}.jpg")
+                self.assertEqual(r_ok.status_code, 200)
+                self.assertTrue(r_ok.headers["content-type"].startswith("image/jpeg"))
+                self.assertGreater(len(r_ok.content), 100)
+
+                r_404 = client.get("/media/ice/999999.jpg")
+                self.assertEqual(r_404.status_code, 404)
+
+                # Download failure leaves photo_url = None (never falls back to VK CDN URL)
+                ev_fail = {
+                    "object": {
+                        "message": {
+                            "text": "/лед 8 поляна",
+                            "peer_id": 9102,
+                            "from_id": 9102,
+                            "attachments": [{"type": "photo", "photo": {"sizes": [{"width": 800, "height": 600, "url": "https://vk.com/fail.jpg"}]}}],
+                        }
+                    }
+                }
+                handle_message(mock_vk, mock_upload, ev_fail)
+                conn = get_connection()
+                row_fail = conn.execute("SELECT photo_url FROM ice_reports WHERE spot_id='polyana' AND peer_id=9102").fetchone()
+                conn.close()
+                self.assertIsNone(row_fail["photo_url"])
+
+                # Admin deletion cleans up local jpg file
+                handle_message(mock_vk, mock_upload, {"object": {"message": {"text": f"/лед удалить {rep_id}", "peer_id": 777001, "from_id": 777001}}})
+                self.assertFalse(os.path.exists(saved_file))
 
 
 if __name__ == "__main__":

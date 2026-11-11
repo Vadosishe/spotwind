@@ -7,6 +7,7 @@ import datetime
 import json
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 from typing import Optional, Dict, Any, List
 
@@ -23,7 +24,7 @@ from vk_api.upload import VkUpload
 from vk_api.keyboard import VkKeyboard, VkKeyboardColor
 from vk_api.utils import get_random_id
 
-from config import VK_GROUP_TOKEN, load_spots, get_spot_by_id, get_default_spot, get_msk_now, msk_from_timestamp, get_admin_peer_ids
+from config import VK_GROUP_TOKEN, load_spots, get_spot_by_id, get_default_spot, get_msk_now, msk_from_timestamp, get_admin_peer_ids, get_ice_media_dir
 from db import (
     get_latest_station_reading,
     get_station_history,
@@ -34,6 +35,7 @@ from db import (
     remove_user_subscription,
     get_subscribed_chats,
     save_ice_report,
+    update_ice_report_photo_url,
     delete_ice_report,
     get_last_user_ice_report_time,
     add_ice_subscription,
@@ -768,6 +770,9 @@ def format_spot_ice_detail_text(detail: Dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+_VK_PHOTO_TYPE_RANK = {"w": 10, "z": 9, "y": 8, "r": 7, "q": 6, "p": 5, "o": 4, "x": 3, "m": 2, "s": 1}
+
+
 def extract_event_photo_url(event) -> Optional[str]:
     obj = None
     if isinstance(event, dict):
@@ -790,10 +795,50 @@ def extract_event_photo_url(event) -> Optional[str]:
         if att.get("type") == "photo" and isinstance(att.get("photo"), dict):
             sizes = att["photo"].get("sizes", [])
             if sizes:
-                best = max(sizes, key=lambda s: int(s.get("width", 0)) * int(s.get("height", 0)))
+                best = max(
+                    sizes,
+                    key=lambda s: (
+                        int(s.get("width", 0) or 0) * int(s.get("height", 0) or 0),
+                        _VK_PHOTO_TYPE_RANK.get(str(s.get("type", "")).lower(), 0),
+                    ),
+                )
                 if best.get("url"):
                     return str(best["url"])
     return None
+
+
+def _download_and_save_ice_photo(
+    source_url: str,
+    report_id: int,
+    max_side: int = 1280,
+    quality: int = 80,
+) -> Optional[str]:
+    """Downloads a VK attachment photo, resizes its longest side to <=1280px, saves JPEG q80 locally."""
+    if not source_url or not source_url.lower().startswith(("http://", "https://")):
+        return None
+    try:
+        req = urllib.request.Request(source_url, headers={"User-Agent": "SpotChecker/1.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw_bytes = resp.read(15 * 1024 * 1024)
+        if not raw_bytes:
+            return None
+
+        from PIL import Image, ImageOps
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            img = ImageOps.exif_transpose(img)
+            if img.mode != "RGB":
+                img = img.convert("RGB")
+            if max(img.size) > max_side:
+                resample = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.LANCZOS)
+                img.thumbnail((max_side, max_side), resample)
+            media_dir = get_ice_media_dir()
+            media_dir.mkdir(parents=True, exist_ok=True)
+            out_path = media_dir / f"{int(report_id)}.jpg"
+            img.save(out_path, format="JPEG", quality=quality, optimize=True)
+        return f"/media/ice/{int(report_id)}.jpg"
+    except Exception as e:
+        logger.warning(f"Failed downloading/processing ice photo for report #{report_id}: {e}")
+        return None
 
 
 def _resolve_vk_author_name(vk, user_id: Optional[int]) -> str:
@@ -1136,7 +1181,7 @@ def handle_message(vk, upload: VkUpload, event):
             return
 
         author_name = _resolve_vk_author_name(vk, uid)
-        photo_url = extract_event_photo_url(event)
+        photo_source_url = extract_event_photo_url(event)
         prev_detail = get_spot_ice_detail(spot["id"], allow_fetch=False)
         prev_model_cm = float((prev_detail or {}).get("current", {}).get("h_eff_cm", 0.0)) if (prev_detail and prev_detail.get("current")) else 0.0
 
@@ -1149,8 +1194,14 @@ def handle_message(vk, upload: VkUpload, event):
             value=value,
             value2=value2,
             value3=value3,
-            photo_url=photo_url,
+            photo_url=None,
         )
+        photo_url: Optional[str] = None
+        if rep_id and photo_source_url:
+            photo_url = _download_and_save_ice_photo(photo_source_url, rep_id)
+            if photo_url:
+                update_ice_report_photo_url(rep_id, photo_url)
+
         new_summary = recompute_spot_ice(spot, now_ts=now_ts)
         is_divergent = bool(new_summary and new_summary.get("status", {}).get("code") == "discrepant_report")
 

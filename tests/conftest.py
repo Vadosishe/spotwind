@@ -6,6 +6,7 @@ import pytest
 _test_dir = tempfile.mkdtemp()
 _test_db = os.path.join(_test_dir, "test.sqlite3")
 os.environ["DB_PATH"] = _test_db
+os.environ["ICE_MEDIA_DIR"] = os.path.join(_test_dir, "media", "ice")
 os.environ["VK_GROUP_TOKEN"] = ""
 os.environ["INTERNAL_PUSH_TOKEN"] = "test_internal_token"
 

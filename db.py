@@ -5,7 +5,7 @@ import json
 import logging
 from contextlib import closing
 from typing import List, Dict, Any, Optional
-from config import DB_PATH, get_spot_by_id, load_spots, BASE_DIR, msk_from_timestamp
+from config import DB_PATH, get_spot_by_id, load_spots, BASE_DIR, msk_from_timestamp, get_ice_media_dir
 
 logger = logging.getLogger("db")
 
@@ -778,6 +778,20 @@ def save_ice_report(
         logger.error(f"Error saving ice_report for {spot_id}: {e}")
         return None
 
+def update_ice_report_photo_url(report_id: int, photo_url: Optional[str]) -> bool:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE ice_reports SET photo_url = ? WHERE id = ?",
+                (photo_url, int(report_id)),
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+    except Exception as e:
+        logger.error(f"Error updating photo_url for ice_report {report_id}: {e}")
+        return False
+
 def get_ice_reports(spot_id: str, limit: int = 20, since_ts: Optional[int] = None) -> List[Dict[str, Any]]:
     try:
         with closing(get_connection()) as conn:
@@ -821,6 +835,12 @@ def delete_ice_report(report_id: int) -> Optional[Dict[str, Any]]:
             deleted = dict(row)
             cursor.execute("DELETE FROM ice_reports WHERE id = ?", (int(report_id),))
             conn.commit()
+            try:
+                local_photo = get_ice_media_dir() / f"{int(report_id)}.jpg"
+                if local_photo.is_file():
+                    local_photo.unlink()
+            except OSError:
+                pass
             return deleted
     except Exception as e:
         logger.error(f"Error deleting ice_report {report_id}: {e}")

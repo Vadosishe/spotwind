@@ -75,3 +75,8 @@ def msk_from_timestamp(ts: int) -> datetime.datetime:
     """Converts a UTC epoch timestamp (e.g. from 1chip or database) into Moscow naive datetime."""
     return datetime.datetime.fromtimestamp(ts, tz=MSK_TZ).replace(tzinfo=None)
 
+def get_ice_media_dir() -> Path:
+    """Returns directory for locally stored ice report photos (overridable via ICE_MEDIA_DIR)."""
+    raw = os.getenv("ICE_MEDIA_DIR", "").strip()
+    return Path(raw) if raw else (BASE_DIR / "media" / "ice")
+

@@ -9,3 +9,4 @@ __pycache__/
 *.png
 .pytest_cache/
 venv/
+media/
