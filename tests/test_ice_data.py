@@ -100,6 +100,83 @@ class TestIceDataPipeline(unittest.TestCase):
         cached = get_ice_state("polyana")
         self.assertEqual(len(cached), 4)
 
+    def test_ice_api_endpoints_and_water_probe_and_isolation(self):
+        """Verifies Step 4: GET /api/ice, GET /api/spots/{id}/ice, water_probe push, and error isolation."""
+        from fastapi.testclient import TestClient
+        from app import app, scheduler, poll_ice_and_water
+
+        client = TestClient(app)
+
+        # Ensure polyana has data (re-seed quickly in case test order varies)
+        conn = get_connection()
+        has_rows = conn.execute("SELECT COUNT(*) FROM ice_inputs WHERE spot_id='polyana'").fetchone()[0]
+        conn.close()
+        if has_rows == 0:
+            self.test_fetch_parse_refresh_and_recompute_with_mocked_open_meteo()
+
+        # 1. GET /api/ice
+        r_all = client.get("/api/ice")
+        self.assertEqual(r_all.status_code, 200)
+        d_all = r_all.json()
+        self.assertIn("spots", d_all)
+        self.assertEqual(len(d_all["spots"]), 18)
+        self.assertIn("disclaimer", d_all)
+
+        # 2. GET /api/spots/polyana/ice
+        r_poly = client.get("/api/spots/polyana/ice")
+        self.assertEqual(r_poly.status_code, 200)
+        d_poly = r_poly.json()
+        self.assertTrue(d_poly["enabled"])
+        self.assertIn("status", d_poly)
+        self.assertIn("current", d_poly)
+        self.assertIn("models", d_poly)
+        self.assertIn("series", d_poly)
+        self.assertIn("disclaimer", d_poly)
+
+        # 3. Land spot airport_cherepovets -> enabled=False
+        r_air = client.get("/api/spots/airport_cherepovets/ice")
+        self.assertEqual(r_air.status_code, 200)
+        self.assertFalse(r_air.json()["enabled"])
+
+        # 4. Unknown spot -> 404
+        r_404 = client.get("/api/spots/nonexistent_spot/ice")
+        self.assertEqual(r_404.status_code, 404)
+
+        # 5. water_probe push via protected internal endpoint
+        now_ts = int(time.time())
+        r_probe = client.post(
+            "/api/internal/station-readings",
+            json={
+                "source": "water_probe",
+                "spot_id": "polyana",
+                "readings": [{"timestamp": now_ts, "water_temp": 3.4}]
+            },
+            headers={"X-Internal-Token": os.environ.get("INTERNAL_PUSH_TOKEN", "test_internal_token")}
+        )
+        self.assertEqual(r_probe.status_code, 200)
+        self.assertEqual(r_probe.json()["inserted"], 1)
+
+        # 6. Error on one spot in update_all_ice_spots must not crash batch
+        def fail_once(spot):
+            if spot["id"] == "polyana":
+                raise RuntimeError("simulated Open-Meteo glitch")
+            return False
+
+        with patch("services.ice_data.refresh_spot_ice_inputs", side_effect=fail_once), \
+             patch("services.ice_data.time.sleep"):
+            res = ice_data.update_all_ice_spots(fetch_remote=True)
+            self.assertEqual(res["failed"], 1)
+
+        # Poll job wrapper itself never raises
+        with patch("app.update_all_ice_spots", side_effect=RuntimeError("boom")):
+            poll_ice_and_water()
+
+        # Verify lifespan registers ice_monitor job
+        with patch("app.run_initial_sync"):
+            with TestClient(app):
+                job_ids = [j.id for j in scheduler.get_jobs()]
+                self.assertIn("ice_monitor", job_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26,6 +26,7 @@ from services.gear_calculator import calculate_gear_sizes
 from services.vk_bot import start_vk_bot_thread, is_vk_bot_alive
 from services.alert_service import check_all_live_spikes, check_all_evening_forecasts
 from services.water_level_service import fetch_water_level_online, get_water_level_summary
+from services.ice_data import update_all_ice_spots, get_spot_ice_detail, get_all_ice_summaries, recompute_spot_ice
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 logger = logging.getLogger("app")
@@ -39,12 +40,20 @@ def poll_stations_and_check_alerts():
     except Exception as e:
         logger.error(f"Error checking live wind alerts: {e}")
 
+def poll_ice_and_water():
+    """Hourly background refresh and recomputation of water temperature and ice state."""
+    try:
+        update_all_ice_spots(fetch_remote=True)
+    except Exception:
+        logger.exception("Error during hourly ice update job")
+
 def run_initial_sync():
     logger.info("Running initial background data sync...")
     try:
         collect_all_stations()
         update_all_forecasts()
         fetch_water_level_online()
+        poll_ice_and_water()
         logger.info("Initial background sync completed.")
     except Exception as e:
         logger.error(f"Error during initial sync: {e}")
@@ -61,12 +70,13 @@ async def lifespan(app: FastAPI):
     # Add scheduler jobs
     scheduler.add_job(poll_stations_and_check_alerts, 'interval', minutes=STATION_POLL_INTERVAL_MINUTES, id="collector")
     scheduler.add_job(update_all_forecasts, 'interval', minutes=FORECAST_POLL_INTERVAL_MINUTES, id="forecaster")
+    scheduler.add_job(poll_ice_and_water, 'interval', minutes=60, id="ice_monitor")
     scheduler.add_job(fetch_water_level_online, CronTrigger(hour="9,14,20", minute=15), id="water_level_poll")
     scheduler.add_job(check_all_evening_forecasts, CronTrigger(hour=20, minute=0), id="evening_alert")
     scheduler.add_job(purge_old_data, CronTrigger(hour=3, minute=0), id="db_purge")
     scheduler.add_job(record_all_daily_model_accuracy, CronTrigger(hour=4, minute=0), id="model_accuracy_calc")
     scheduler.start()
-    logger.info("Scheduler started for stations, forecasts, alerts, and water level.")
+    logger.info("Scheduler started for stations, forecasts, ice, alerts, and water level.")
 
     # Start VK bot in background thread
     start_vk_bot_thread()
@@ -84,16 +94,48 @@ INTERNAL_PUSH_TOKEN = os.getenv("INTERNAL_PUSH_TOKEN", "").strip()
 
 @app.post("/api/internal/station-readings")
 def push_station_readings(payload: dict, x_internal_token: str = Header(default="")):
-    """Allows pushing 1chip readings from a machine inside Russia if server is abroad."""
+    """Allows pushing 1chip or water_probe readings from an authorized external probe."""
     token = os.getenv("INTERNAL_PUSH_TOKEN", "").strip()
     if not token or not secrets.compare_digest(x_internal_token, token):
         raise HTTPException(status_code=403, detail="Forbidden")
-    from db import save_station_readings_batch
+    from db import save_station_readings_batch, save_ice_report
+    source = payload.get("source", "bridge")
     station_id = payload.get("station_id")
+    spot_id = payload.get("spot_id")
     readings = payload.get("readings", [])
+
+    if source == "water_probe":
+        target_spots = []
+        if spot_id:
+            sp = get_spot_by_id(spot_id)
+            if sp:
+                target_spots.append(sp)
+        elif station_id:
+            target_spots = [s for s in load_spots() if s.get("station_id") == station_id]
+        if not target_spots or not readings:
+            raise HTTPException(status_code=400, detail="Invalid water_probe payload")
+        inserted = 0
+        for r in readings:
+            wt = r.get("water_temp", r.get("temperature"))
+            if wt is None:
+                continue
+            wt_val = float(wt)
+            if wt_val < -0.5 or wt_val > 25.0:
+                continue
+            ts = int(r.get("timestamp") or time.time())
+            for sp in target_spots:
+                save_ice_report(sp["id"], 0, "Датчик воды", ts, "water_temp", value=wt_val)
+                inserted += 1
+        for sp in target_spots:
+            try:
+                recompute_spot_ice(sp)
+            except Exception:
+                logger.exception(f"water_probe recompute failed for {sp['id']}")
+        return {"status": "ok", "inserted": inserted}
+
     if not station_id or not readings:
         raise HTTPException(status_code=400, detail="Invalid payload")
-    inserted = save_station_readings_batch(station_id, readings, source="bridge")
+    inserted = save_station_readings_batch(station_id, readings, source=source)
     for s in load_spots():
         if s.get("station_id") == station_id:
             try:
@@ -202,6 +244,17 @@ def get_gear_recommendations(wind: float = Query(..., ge=1.0, le=40.0), weight: 
 @app.get("/api/water_level")
 def get_water_level_endpoint():
     return get_water_level_summary()
+
+@app.get("/api/ice")
+def get_all_ice_endpoint():
+    return get_all_ice_summaries()
+
+@app.get("/api/spots/{spot_id}/ice")
+def get_spot_ice_endpoint(spot_id: str):
+    spot = get_spot_by_id(spot_id)
+    if not spot:
+        raise HTTPException(status_code=404, detail="Spot not found")
+    return get_spot_ice_detail(spot_id, allow_fetch=True)
 
 @app.get("/health")
 @app.head("/health")

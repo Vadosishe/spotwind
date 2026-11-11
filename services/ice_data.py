@@ -488,6 +488,84 @@ def get_spot_ice_summary(spot_id: str, allow_compute: bool = True) -> Optional[D
     return None
 
 
+def get_spot_ice_detail(spot_id: str, allow_fetch: bool = False) -> Optional[Dict[str, Any]]:
+    """
+    Returns detailed ice summary for a spot.
+    If no ice_inputs exist yet and `allow_fetch=True`, fetches Open-Meteo once cleanly.
+    """
+    spot = get_spot_by_id(spot_id)
+    if not spot:
+        return None
+    if not spot.get("ice", {}).get("enabled"):
+        return {
+            "enabled": False,
+            "spot_id": spot_id,
+            "spot_name": spot["name"],
+            "water_body": spot.get("water_body", ""),
+            "message": "Для этого спота мониторинг льда и воды отключён.",
+        }
+
+    summary = get_spot_ice_summary(spot_id, allow_compute=True)
+    if not summary and allow_fetch:
+        if refresh_spot_ice_inputs(spot):
+            summary = recompute_spot_ice(spot)
+
+    if not summary:
+        return {
+            "enabled": True,
+            "spot_id": spot_id,
+            "spot_name": spot["name"],
+            "water_body": spot.get("water_body", ""),
+            "params": spot.get("ice", {}),
+            "status": None,
+            "current": None,
+            "models": {},
+            "reports": get_ice_reports(spot_id, limit=10),
+            "series": [],
+            "disclaimer": DISCLAIMER_TEXT,
+            "message": "Данные по льду обновляются, попробуйте через минуту.",
+        }
+    return {"enabled": True, **summary}
+
+
+def get_all_ice_summaries() -> Dict[str, Any]:
+    """Returns brief ice status cards for all ice-enabled water spots."""
+    spots = load_spots()
+    items = []
+    for s in spots:
+        if not s.get("ice", {}).get("enabled"):
+            continue
+        summary = get_spot_ice_summary(s["id"], allow_compute=True)
+        if summary:
+            items.append({
+                "spot_id": summary["spot_id"],
+                "spot_name": summary["spot_name"],
+                "water_body": summary["water_body"],
+                "exposure": summary["params"].get("exposure"),
+                "current_risk": bool(summary["params"].get("current_risk")),
+                "computed_at": summary["computed_at"],
+                "status": summary["status"],
+                "current": summary["current"],
+                "forecast_7d": summary["forecast_7d"],
+            })
+        else:
+            items.append({
+                "spot_id": s["id"],
+                "spot_name": s["name"],
+                "water_body": s.get("water_body", ""),
+                "exposure": s["ice"].get("exposure"),
+                "current_risk": bool(s["ice"].get("current_risk")),
+                "computed_at": None,
+                "status": None,
+                "current": None,
+                "forecast_7d": None,
+            })
+    return {
+        "spots": items,
+        "disclaimer": DISCLAIMER_TEXT,
+    }
+
+
 def update_all_ice_spots(fetch_remote: bool = True) -> Dict[str, Any]:
     """
     Hourly job helper: downloads fresh inputs for all ice-enabled spots and recomputes state.
