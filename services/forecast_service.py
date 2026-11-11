@@ -34,14 +34,22 @@ def dir_to_compass(deg: float) -> str:
     arr = ["С", "ССВ", "СВ", "ВСВ", "В", "ВЮВ", "ЮВ", "ЮЮВ", "Ю", "ЮЮЗ", "ЮЗ", "ЗЮЗ", "З", "ЗСЗ", "СЗ", "ССЗ"]
     return arr[(val % 16)]
 
-def circular_mean_direction(deg_list: List[float]) -> float:
+def circular_direction_stats(deg_list: List[float]) -> tuple[float, float]:
+    """Returns (mean_direction_deg, resultant_length_R in [0, 1])."""
     if not deg_list:
-        return 0.0
+        return 0.0, 0.0
     sin_sum = sum(math.sin(math.radians(d)) for d in deg_list)
     cos_sum = sum(math.cos(math.radians(d)) for d in deg_list)
+    r = math.hypot(sin_sum, cos_sum) / len(deg_list)
+    if r < 1e-12:
+        return 0.0, 0.0
     mean_rad = math.atan2(sin_sum, cos_sum)
     mean_deg = math.degrees(mean_rad)
-    return (mean_deg + 360.0) % 360.0
+    return (mean_deg + 360.0) % 360.0, r
+
+def circular_mean_direction(deg_list: List[float]) -> float:
+    mean_deg, _ = circular_direction_stats(deg_list)
+    return mean_deg
 
 def evaluate_shore_safety(wind_dir_deg: float, shore_facing_deg: Optional[float]) -> Dict[str, str]:
     if shore_facing_deg is None:
@@ -161,7 +169,8 @@ def _calculate_consensus(
 
     avg_speed = sum(speeds) / len(speeds)
     max_gust = max(gusts) if gusts else avg_speed
-    mean_dir = circular_mean_direction(dirs)
+    mean_dir, dir_r = circular_direction_stats(dirs)
+    dir_uncertain = (not dirs) or (dir_r < 0.7)
     spread = max(speeds) - min(speeds)
 
     avg_precip = round(sum(precips) / len(precips), 2) if precips else 0.0
@@ -194,7 +203,7 @@ def _calculate_consensus(
         is_zakison = True
 
     is_shift = False
-    if prev_dir is not None:
+    if prev_dir is not None and not dir_uncertain:
         diff = abs(mean_dir - prev_dir)
         if diff > 180:
             diff = 360 - diff
@@ -203,7 +212,18 @@ def _calculate_consensus(
 
     mean_temp = round(sum(temps)/len(temps), 1) if temps else None
     quality = calculate_wind_quality(avg_speed, max_gust)
-    shore_safety = evaluate_shore_safety(mean_dir, shore_facing_deg)
+    if dir_uncertain:
+        wind_dir_compass = "неопред."
+        shore_safety = {
+            "type": "unknown",
+            "label": "Модели расходятся по направлению" if dirs else "Направление не определено",
+            "safety": "unknown",
+            "color": "#94a3b8",
+            "description": "Модели расходятся по направлению ветра." if dirs else "Данные о направлении ветра отсутствуют."
+        }
+    else:
+        wind_dir_compass = dir_to_compass(mean_dir)
+        shore_safety = evaluate_shore_safety(mean_dir, shore_facing_deg)
     chill_temp = calculate_wind_chill(mean_temp, avg_speed)
     min_wind = max(0.5, round(2 * avg_speed - max_gust, 1))
 
@@ -212,7 +232,8 @@ def _calculate_consensus(
         "wind_gust": round(max_gust, 1),
         "wind_min": min_wind,
         "wind_dir": round(mean_dir, 0),
-        "wind_dir_compass": dir_to_compass(mean_dir),
+        "wind_dir_compass": wind_dir_compass,
+        "wind_dir_r": round(dir_r, 3),
         "speed_spread": round(spread, 1),
         "agreement": agreement,
         "agreement_color": agreement_color,

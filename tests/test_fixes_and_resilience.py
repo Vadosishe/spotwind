@@ -638,5 +638,42 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertEqual(live_out[0]["consensus"], snap_out[0]["consensus"])
         self.assertEqual(live_out[1]["consensus"], snap_out[1]["consensus"])
 
+    def test_directional_spread_uncertainty(self):
+        """Verifies P2.4: R < 0.7 yields undefined compass and unknown shore safety."""
+        from services.forecast_service import circular_direction_stats, _calculate_consensus
+
+        # 1. Opposite directions (0 vs 180 -> R ~ 0 < 0.7)
+        _, r_opp = circular_direction_stats([0.0, 180.0])
+        self.assertLess(r_opp, 0.7)
+
+        diverging_models = {
+            "ecmwf_ifs025": {"wind_speed": 6.0, "wind_gust": 8.0, "wind_dir": 0.0},
+            "gfs_seamless": {"wind_speed": 6.5, "wind_gust": 9.0, "wind_dir": 180.0},
+        }
+        c_div = _calculate_consensus(diverging_models, shore_facing_deg=210.0)
+        self.assertEqual(c_div["wind_dir_compass"], "неопред.")
+        self.assertEqual(c_div["shore_safety"]["safety"], "unknown")
+        self.assertEqual(c_div["shore_safety"]["type"], "unknown")
+        self.assertIn("расходятся", c_div["shore_safety"]["label"].lower())
+
+        # 2. Divergent > 90 deg (0 vs 110 -> R = cos(55 deg) ~ 0.57 < 0.7)
+        diverging_wide = {
+            "ecmwf_ifs025": {"wind_speed": 6.0, "wind_gust": 8.0, "wind_dir": 0.0},
+            "gfs_seamless": {"wind_speed": 6.0, "wind_gust": 8.0, "wind_dir": 110.0},
+        }
+        c_wide = _calculate_consensus(diverging_wide, shore_facing_deg=210.0)
+        self.assertEqual(c_wide["wind_dir_compass"], "неопред.")
+        self.assertEqual(c_wide["shore_safety"]["safety"], "unknown")
+
+        # 3. Aligned directions (200 vs 220 -> R ~ 0.985 >= 0.7)
+        aligned_models = {
+            "ecmwf_ifs025": {"wind_speed": 7.0, "wind_gust": 9.0, "wind_dir": 200.0},
+            "gfs_seamless": {"wind_speed": 7.5, "wind_gust": 9.5, "wind_dir": 220.0},
+        }
+        c_ok = _calculate_consensus(aligned_models, shore_facing_deg=210.0)
+        self.assertEqual(c_ok["wind_dir_compass"], "ЮЮЗ")
+        self.assertGreaterEqual(c_ok["wind_dir_r"], 0.7)
+        self.assertEqual(c_ok["shore_safety"]["safety"], "safe")
+
 if __name__ == "__main__":
     unittest.main()

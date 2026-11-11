@@ -1085,6 +1085,9 @@
             alertBanner.className = 'mt-3 text-xs rounded-lg p-2.5 bg-rose-950/40 border border-rose-800 text-rose-300 flex items-center gap-2';
             alertBanner.classList.remove('hidden');
             alertText.textContent = shore.description;
+          } else if (shore.safety === 'unknown' || shore.safety === 'neutral') {
+            sBadge.className = 'text-xs px-2 py-0.5 rounded font-medium bg-slate-800 text-slate-300 border border-slate-700';
+            alertBanner.classList.add('hidden');
           } else {
             sBadge.className = 'text-xs px-2 py-0.5 rounded font-medium bg-emerald-950 text-emerald-400 border border-emerald-800/60';
             alertBanner.classList.add('hidden');
