@@ -6,3 +6,4 @@ numpy>=1.26.0
 vk_api>=11.9.9
 requests>=2.31.0
 python-dotenv>=1.0.0
+pillow>=10.0.0
