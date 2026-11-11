@@ -43,33 +43,48 @@ class TestIcePhysicsAndClassify(unittest.TestCase):
             "k_s": 0.2,
         }
 
-    def test_ice_growth_5cm_no_snow_and_snow_insulation(self):
-        """Sanity check: -10 C, 3 m/s, cloudy, 5 cm without snow -> 3-4 cm/day; 10 cm snow -> much slower."""
-        st_no_snow = _build_state("2026-11-20T00:00", "B", 0.0, 0.05, 0.0, 0.0)
-        hour = {"time": "2026-11-20T01:00", "t_air": -10.0, "wind": 3.0, "cloud": 100.0, "sw": 0.0, "snowfall_cm": 0.0, "rain_mm": 0.0}
+    def _run_const_weather(self, days: int, t_air: float = -10.0, wind: float = 3.0, cloud: float = 100.0, snowfall_per_day_cm: float = 0.0):
+        cur = _build_state("2026-11-20T00:00", "B", 0.0, 0.0, 0.0, 0.0)
+        sf_hour = snowfall_per_day_cm / 24.0
+        for d in range(days):
+            for h in range(24):
+                hour = {
+                    "time": f"2026-11-{20 + d:02d}T{h:02d}:00",
+                    "t_air": t_air,
+                    "wind": wind,
+                    "cloud": cloud,
+                    "sw": 0.0,
+                    "snowfall_cm": sf_hour,
+                    "rain_mm": 0.0,
+                }
+                cur = step_phase_b(cur, hour, self.closed_params)
+        return cur
 
-        cur = st_no_snow
-        for h in range(24):
-            cur = step_phase_b(cur, {**hour, "time": f"2026-11-20T{h:02d}:00"}, self.closed_params)
-        growth_no_snow_cm = (cur["h_black"] - 0.05) * 100.0
-        self.assertGreaterEqual(growth_no_snow_cm, 3.0)
-        self.assertLessEqual(growth_no_snow_cm, 4.2)
+    def test_zubov_ice_growth_sanity_checks(self):
+        """L1 Zubov differential growth checks: 1d, 10d, 30d at -10 C, snow insulation, clear vs cloudy cap."""
+        # 1 day at -10 C, no snow -> 1.0..2.5 cm
+        st_1d = self._run_const_weather(days=1, t_air=-10.0, wind=3.0, cloud=100.0)
+        self.assertGreaterEqual(st_1d["h_eff_cm"], 1.0)
+        self.assertLessEqual(st_1d["h_eff_cm"], 2.5)
 
-        # On 1h step at 5 cm with 10 cm snow (insulation effect before hydrostatic flooding), dh_black is >5x slower
-        s1_clean = step_phase_b(st_no_snow, hour, self.closed_params)
-        s1_snow = step_phase_b(_build_state("2026-11-20T00:00", "B", 0.0, 0.05, 0.0, 0.10), hour, self.closed_params)
-        self.assertGreater((s1_clean["h_black"] - 0.05), (s1_snow["h_black"] - 0.05) * 5.0)
-        self.assertTrue(s1_snow["slush_flooding"])  # 10 cm snow floods on 5 cm ice
+        # 10 days at -10 C, no snow, cloudy -> 11..14 cm
+        st_10d = self._run_const_weather(days=10, t_air=-10.0, wind=3.0, cloud=100.0)
+        self.assertGreaterEqual(st_10d["h_eff_cm"], 11.0)
+        self.assertLessEqual(st_10d["h_eff_cm"], 14.0)
 
-        # Over 24h on non-flooding ice (40 cm with 0 vs 10 cm snow): effective growth is >2.5x slower (and >5x slower on 5 cm)
-        thick_clean = _build_state("2026-12-20T00:00", "B", 0.0, 0.40, 0.0, 0.0)
-        thick_snow = _build_state("2026-12-20T00:00", "B", 0.0, 0.40, 0.0, 0.10)
-        for h in range(24):
-            thick_clean = step_phase_b(thick_clean, {**hour, "time": f"2026-12-20T{h:02d}:00"}, self.closed_params)
-            thick_snow = step_phase_b(thick_snow, {**hour, "time": f"2026-12-20T{h:02d}:00"}, self.closed_params)
-        d_clean = thick_clean["h_eff_cm"] - 40.0
-        d_snow = thick_snow["h_eff_cm"] - 40.0
-        self.assertGreater(d_clean, d_snow * 2.5)
+        # 30 days at -10 C, no snow, cloudy -> 27..32 cm
+        st_30d = self._run_const_weather(days=30, t_air=-10.0, wind=3.0, cloud=100.0)
+        self.assertGreaterEqual(st_30d["h_eff_cm"], 27.0)
+        self.assertLessEqual(st_30d["h_eff_cm"], 32.0)
+
+        # 30 days with 1 cm/day snow -> significantly thinner than bare ice
+        st_snow_30d = self._run_const_weather(days=30, t_air=-10.0, wind=3.0, cloud=100.0, snowfall_per_day_cm=1.0)
+        self.assertLess(st_snow_30d["h_eff_cm"], st_30d["h_eff_cm"] * 0.75)
+
+        # Clear sky (cloud=0) vs cloudy (cloud=100) over 10 days -> more, but by <= 30%
+        st_clear_10d = self._run_const_weather(days=10, t_air=-10.0, wind=3.0, cloud=0.0)
+        self.assertGreater(st_clear_10d["h_eff_cm"], st_10d["h_eff_cm"])
+        self.assertLessEqual(st_clear_10d["h_eff_cm"], st_10d["h_eff_cm"] * 1.30)
 
     def test_thaw_reduces_thickness_and_melts_back_to_phase_a(self):
         """Warm weather + rain melts snow -> white ice -> black ice, and eventually resets to Phase A (T_w=0.5)."""

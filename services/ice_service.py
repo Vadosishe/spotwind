@@ -2,7 +2,7 @@
 Pure physics simulation and status classification for lake/river water cooling,
 freeze-up, ice growth/melting, snow/white-ice flooding, and user report assimilation.
 
-Based strictly on ICE_SPEC.md (Ashton heat-balance model + two-layer thermal stratification).
+Based strictly on ICE_SPEC.md (Zubov differential congelation + two-layer thermal stratification).
 This module performs NO database or network I/O.
 """
 
@@ -17,6 +17,8 @@ RHO_S = 330.0        # kg / m^3
 L_FUSION = 334000.0  # J / kg
 K_I = 2.2            # W / (m * K)
 DEFAULT_K_S = 0.2    # W / (m * K)
+ZUBOV_A = 8e-4       # Zubov growth coefficient (m^2 / (C * day))
+ZUBOV_B = 0.5        # Zubov linear thermal boundary term (m)
 
 DISCLAIMER_TEXT = (
     "Толщина неоднородна: течения, устья, камыши, промоины. "
@@ -158,6 +160,8 @@ def step_phase_b(state: Dict[str, Any], hour: Dict[str, Any], params: Dict[str, 
 
     exposure = params.get("exposure", "closed")
     k_s = float(params.get("k_s", DEFAULT_K_S))
+    zubov_a = float(params.get("zubov_a", ZUBOV_A))
+    zubov_b = float(params.get("zubov_b", ZUBOV_B))
 
     # 1. Snow accumulation, compaction, and wind scouring
     h_s += snowfall_cm / 100.0
@@ -165,13 +169,13 @@ def step_phase_b(state: Dict[str, Any], hour: Dict[str, Any], params: Dict[str, 
     if exposure == "open" and wind > 8.0:
         h_s *= 0.9
 
-    # 2. Heat exchange coefficients
+    # 2. Heat exchange coefficients & radiation cap
     h_v = _calc_h_air(wind)
     h_ia = h_v + 4.0
     lw_net = _calc_lw_net(cloud_pct)
-    t_a_eff = t_air + lw_net / h_ia
+    t_a_eff = max(t_air + lw_net / h_ia, t_air - 3.0)
 
-    # 3. Bottom congelation growth or top melting
+    # 3. Bottom congelation growth (differential Zubov) or top melting
     if t_air > 0.0:
         sw_factor = 1.0 if h_s <= 1e-6 else 0.2
         melt_m = (h_ia * t_air + 0.5 * 0.93 * sw * sw_factor) * DT_SEC / (RHO_I * L_FUSION)
@@ -205,8 +209,8 @@ def step_phase_b(state: Dict[str, Any], hour: Dict[str, Any], params: Dict[str, 
                 h_black -= b_r
 
     elif t_a_eff < 0.0:
-        r_total = (h_black + h_white) / K_I + h_s / k_s + 1.0 / h_ia
-        dh_black = (0.0 - t_a_eff) * DT_SEC / (RHO_I * L_FUSION * r_total)
+        h_snow_eq = h_s * (K_I / k_s)
+        dh_black = zubov_a * (-t_a_eff / 24.0) / (2.0 * (h_black + h_white + h_snow_eq) + zubov_b)
         h_black += dh_black
 
     # 4. Hydrostatic overload check: snow weight exceeds ice buoyancy -> flooding -> white ice
