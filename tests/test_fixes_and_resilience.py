@@ -779,6 +779,18 @@ class TestFixesAndResilience(unittest.TestCase):
             resp_vk_ok = client.get("/health")
             self.assertEqual(resp_vk_ok.status_code, 200)
 
+        # F5: Stale/missing station with fresh forecast + healthy VK -> HTTP 200 with status="degraded"
+        conn = get_connection()
+        conn.execute("DELETE FROM station_readings WHERE station_id='0064'")
+        conn.commit()
+        conn.close()
+        resp_stale_st = client.get("/health")
+        self.assertEqual(resp_stale_st.status_code, 200)
+        data_stale_st = resp_stale_st.json()
+        self.assertEqual(data_stale_st["status"], "degraded")
+        self.assertIn("station:0064", data_stale_st["issues"])
+        self.assertTrue(data_stale_st["forecast"]["healthy"])
+
     def test_backup_script_creates_valid_copy_and_rotates(self):
         """Verifies P3.4: online SQLite backup creates readable copy and prunes beyond keep limit."""
         import sqlite3

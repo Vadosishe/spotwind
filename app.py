@@ -261,5 +261,5 @@ def healthcheck():
         },
         "issues": issues
     }
-    status_code = 200 if not issues else 503
+    status_code = 200 if (fc_healthy and vk_healthy) else 503
     return JSONResponse(status_code=status_code, content=payload)
