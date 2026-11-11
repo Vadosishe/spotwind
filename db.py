@@ -370,8 +370,9 @@ def save_forecasts(spot_id: str, fetch_time: int, forecasts: List[Dict[str, Any]
 def save_forecast_verification(spot_id: str, issued_at: int, rows: List[Dict[str, Any]], force: bool = False):
     """
     Saves forecast rows into forecast_verif for verification at synoptic hours (00/06/12/18 MSK)
-    with lead times 0 < lead_h <= 48.
+    with lead times 0 < lead_h <= 48. Rounds issued_at down to the start of the hour.
     """
+    issued_at = int(issued_at) - (int(issued_at) % 3600)
     msk_dt = msk_from_timestamp(issued_at)
     if not force and msk_dt.hour not in (0, 6, 12, 18):
         return

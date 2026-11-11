@@ -992,5 +992,45 @@ class TestFixesAndResilience(unittest.TestCase):
         sent_text = mock_vk.messages.send.call_args.kwargs["message"]
         self.assertIn(expected_msg, sent_text)
 
+    def test_forecast_verification_rounds_hour_and_ignores_second_run(self):
+        """Verifies F4: save_forecast_verification rounds issued_at to hour start and keeps first run via INSERT OR IGNORE."""
+        from db import save_forecast_verification, get_connection
+
+        conn = get_connection()
+        conn.execute("DELETE FROM forecast_verif WHERE spot_id='polyana'")
+        conn.commit()
+
+        base_0600 = datetime.datetime(2026, 11, 14, 6, 0, 0, tzinfo=MSK_TZ)
+        ts_0600 = int(base_0600.timestamp())
+        ts_0605 = ts_0600 + 5 * 60
+        ts_0640 = ts_0600 + 40 * 60
+        target_0700 = "2026-11-14T07:00"
+        target_1200 = "2026-11-14T12:00"
+
+        rows_first = [
+            {"target_time": target_0700, "model": "ecmwf_ifs025", "wind_speed": 6.5, "wind_gust": 8.5, "wind_dir": 200.0},
+            {"target_time": target_1200, "model": "ecmwf_ifs025", "wind_speed": 7.5, "wind_gust": 9.5, "wind_dir": 210.0},
+        ]
+        rows_second = [
+            {"target_time": target_0700, "model": "ecmwf_ifs025", "wind_speed": 11.1, "wind_gust": 14.1, "wind_dir": 180.0},
+            {"target_time": target_1200, "model": "ecmwf_ifs025", "wind_speed": 12.2, "wind_gust": 15.2, "wind_dir": 190.0},
+        ]
+
+        save_forecast_verification("polyana", ts_0605, rows_first)
+        save_forecast_verification("polyana", ts_0640, rows_second)
+
+        saved = conn.execute(
+            "SELECT issued_at, target_time, wind_speed FROM forecast_verif WHERE spot_id='polyana' ORDER BY target_time ASC"
+        ).fetchall()
+        conn.close()
+
+        self.assertEqual(len(saved), 2)
+        self.assertEqual(saved[0]["issued_at"], ts_0600)
+        self.assertEqual(saved[0]["target_time"], target_0700)
+        self.assertEqual(saved[0]["wind_speed"], 6.5)
+        self.assertEqual(saved[1]["issued_at"], ts_0600)
+        self.assertEqual(saved[1]["target_time"], target_1200)
+        self.assertEqual(saved[1]["wind_speed"], 7.5)
+
 if __name__ == "__main__":
     unittest.main()
