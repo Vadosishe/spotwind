@@ -491,5 +491,67 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertNotIn("Onshore", card_airport)
         self.assertNotIn("Offshore", card_airport)
 
+    def test_forecast_verification_and_model_accuracy(self):
+        """Verifies P2.1: synoptic runs save to forecast_verif, evaluate lead buckets, and store model_accuracy."""
+        from db import save_forecast_verification, save_station_readings_batch, get_connection
+        from services.model_evaluator import evaluate_models_for_spot, record_daily_model_accuracy
+
+        # Choose a past synoptic hour (e.g. yesterday 00:00 MSK)
+        now_msk = get_msk_now().replace(minute=0, second=0, microsecond=0)
+        issued_dt = (now_msk - datetime.timedelta(hours=36)).replace(hour=0)
+        issued_ts = int(issued_dt.replace(tzinfo=MSK_TZ).timestamp())
+
+        target_6h_dt = issued_dt + datetime.timedelta(hours=6)   # bucket 1_12h
+        target_18h_dt = issued_dt + datetime.timedelta(hours=18) # bucket 13_24h
+        target_30h_dt = issued_dt + datetime.timedelta(hours=30) # bucket 25_48h
+        target_past_dt = issued_dt - datetime.timedelta(hours=1) # lead <= 0 -> ignored
+        target_far_dt = issued_dt + datetime.timedelta(hours=50) # lead > 48 -> ignored
+
+        rows = [
+            {"target_time": target_past_dt.strftime("%Y-%m-%dT%H:00"), "model": "ecmwf_ifs025", "wind_speed": 5.0, "wind_gust": 7.0, "wind_dir": 180.0},
+            {"target_time": target_6h_dt.strftime("%Y-%m-%dT%H:00"), "model": "ecmwf_ifs025", "wind_speed": 6.0, "wind_gust": 8.0, "wind_dir": 180.0},
+            {"target_time": target_18h_dt.strftime("%Y-%m-%dT%H:00"), "model": "ecmwf_ifs025", "wind_speed": 7.0, "wind_gust": 9.0, "wind_dir": 180.0},
+            {"target_time": target_30h_dt.strftime("%Y-%m-%dT%H:00"), "model": "ecmwf_ifs025", "wind_speed": 8.0, "wind_gust": 10.0, "wind_dir": 180.0},
+            {"target_time": target_far_dt.strftime("%Y-%m-%dT%H:00"), "model": "ecmwf_ifs025", "wind_speed": 9.0, "wind_gust": 11.0, "wind_dir": 180.0},
+        ]
+
+        # Non-synoptic hour (e.g. +1 hour -> 01:00 MSK) should be ignored unless forced
+        save_forecast_verification("polyana", issued_ts + 3600, rows)
+        conn = get_connection()
+        cnt_nonsyn = conn.execute("SELECT COUNT(*) FROM forecast_verif WHERE spot_id='polyana' AND issued_at=?", (issued_ts + 3600,)).fetchone()[0]
+        self.assertEqual(cnt_nonsyn, 0)
+
+        # Synoptic hour (00:00 MSK) saves only 0 < lead_h <= 48
+        save_forecast_verification("polyana", issued_ts, rows)
+        cnt_syn = conn.execute("SELECT COUNT(*) FROM forecast_verif WHERE spot_id='polyana' AND issued_at=?", (issued_ts,)).fetchone()[0]
+        self.assertEqual(cnt_syn, 3)
+
+        # Save matching actual readings for target_6h, target_18h, target_30h (offset 1.0 m/s lower)
+        station_readings = [
+            {"timestamp": int(target_6h_dt.replace(tzinfo=MSK_TZ).timestamp()), "wind_avg": 5.0, "wind_max": 6.0, "wind_dir": 180.0},
+            {"timestamp": int(target_18h_dt.replace(tzinfo=MSK_TZ).timestamp()), "wind_avg": 6.0, "wind_max": 7.0, "wind_dir": 180.0},
+            {"timestamp": int(target_30h_dt.replace(tzinfo=MSK_TZ).timestamp()), "wind_avg": 7.0, "wind_max": 8.0, "wind_dir": 180.0},
+        ]
+        save_station_readings_batch("0340", station_readings, spot_id="polyana")
+
+        res = evaluate_models_for_spot("polyana", days=7)
+        self.assertEqual(res.get("source"), "forecast_verif")
+        self.assertTrue(len(res["rankings"]) >= 1)
+        ecmwf_stat = next(r for r in res["rankings"] if r["model_key"] == "ecmwf_ifs025")
+        self.assertEqual(ecmwf_stat["samples"], 3)
+        self.assertAlmostEqual(ecmwf_stat["mae"], 1.0, places=2)
+        self.assertIn("1_12h", ecmwf_stat["buckets"])
+        self.assertIn("13_24h", ecmwf_stat["buckets"])
+        self.assertIn("25_48h", ecmwf_stat["buckets"])
+
+        # Test recording daily model_accuracy
+        today_str = now_msk.date().strftime("%Y-%m-%d")
+        record_daily_model_accuracy("polyana", date_str=today_str, days=2)
+        acc_row = conn.execute("SELECT mae_speed, samples_count FROM model_accuracy WHERE spot_id='polyana' AND date=? AND model='ecmwf_ifs025'", (today_str,)).fetchone()
+        conn.close()
+        self.assertIsNotNone(acc_row)
+        self.assertAlmostEqual(acc_row["mae_speed"], 1.0, places=2)
+        self.assertEqual(acc_row["samples_count"], 3)
+
 if __name__ == "__main__":
     unittest.main()

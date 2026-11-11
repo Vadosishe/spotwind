@@ -1,8 +1,9 @@
 import sqlite3
 import time
+import datetime
 import json
 from typing import List, Dict, Any, Optional
-from config import DB_PATH, get_spot_by_id, BASE_DIR
+from config import DB_PATH, get_spot_by_id, BASE_DIR, msk_from_timestamp
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=20.0)
@@ -135,6 +136,25 @@ def init_db():
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_peer ON subscriptions(peer_id);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_spot ON subscriptions(spot_id);")
+
+    # Forecast verification tracking table
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS forecast_verif (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            spot_id TEXT NOT NULL,
+            model TEXT NOT NULL,
+            issued_at INTEGER NOT NULL,
+            target_time TEXT NOT NULL,
+            lead_h INTEGER NOT NULL,
+            wind_speed REAL NOT NULL,
+            wind_gust REAL,
+            wind_dir REAL NOT NULL,
+            created_at INTEGER DEFAULT (strftime('%s', 'now')),
+            UNIQUE(spot_id, model, issued_at, target_time)
+        );
+    """)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_lookup ON forecast_verif(spot_id, target_time);")
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_issued ON forecast_verif(issued_at);")
 
     # One-time migration from subscribed_chats.json if table is empty
     cursor.execute("SELECT COUNT(*) as cnt FROM subscriptions;")
@@ -324,21 +344,61 @@ def save_forecasts(spot_id: str, fetch_time: int, forecasts: List[Dict[str, Any]
     conn.commit()
     conn.close()
 
-def purge_old_data(days_forecast: int = 1, days_readings: int = 60) -> tuple:
-    """Periodic maintenance: removes stale forecast snapshots and very old readings."""
+def save_forecast_verification(spot_id: str, issued_at: int, rows: List[Dict[str, Any]], force: bool = False):
+    """
+    Saves forecast rows into forecast_verif for verification at synoptic hours (00/06/12/18 MSK)
+    with lead times 0 < lead_h <= 48.
+    """
+    msk_dt = msk_from_timestamp(issued_at)
+    if not force and msk_dt.hour not in (0, 6, 12, 18):
+        return
+
+    conn = get_connection()
+    cursor = conn.cursor()
+    for r in rows:
+        try:
+            t_target = r["target_time"]
+            target_dt = datetime.datetime.fromisoformat(t_target)
+            lead_h = int(round((target_dt - msk_dt).total_seconds() / 3600.0))
+            if not (0 < lead_h <= 48):
+                continue
+            cursor.execute("""
+                INSERT OR IGNORE INTO forecast_verif
+                (spot_id, model, issued_at, target_time, lead_h, wind_speed, wind_gust, wind_dir)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                spot_id,
+                r["model"],
+                issued_at,
+                t_target,
+                lead_h,
+                float(r["wind_speed"]),
+                float(r["wind_gust"]) if r.get("wind_gust") is not None else None,
+                float(r["wind_dir"])
+            ))
+        except Exception:
+            continue
+    conn.commit()
+    conn.close()
+
+def purge_old_data(days_forecast: int = 1, days_readings: int = 60, days_verif: int = 30) -> tuple:
+    """Periodic maintenance: removes stale forecast snapshots, old verif runs (>30d), and old readings."""
     try:
         conn = get_connection()
         cursor = conn.cursor()
         now_ts = int(time.time())
         f_cutoff = now_ts - (days_forecast * 86400)
         r_cutoff = now_ts - (days_readings * 86400)
+        v_cutoff = now_ts - (days_verif * 86400)
         cursor.execute("DELETE FROM forecast_snapshots WHERE fetch_time < ?", (f_cutoff,))
         del_f = cursor.rowcount
         cursor.execute("DELETE FROM station_readings WHERE timestamp < ?", (r_cutoff,))
         del_r = cursor.rowcount
+        cursor.execute("DELETE FROM forecast_verif WHERE issued_at < ?", (v_cutoff,))
+        del_v = cursor.rowcount
         conn.commit()
         conn.close()
-        logger.info(f"Database maintenance: purged {del_f} forecast snapshots and {del_r} old station readings.")
+        logger.info(f"Database maintenance: purged {del_f} forecast snapshots, {del_v} verif rows, and {del_r} old station readings.")
         return del_f, del_r
     except Exception as e:
         logger.error(f"Database purge error: {e}")

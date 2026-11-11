@@ -20,7 +20,7 @@ from db import init_db, get_latest_station_reading, get_station_history, purge_o
 from services.station_collector import collect_all_stations
 from services.forecast_service import update_spot_forecast, update_all_forecasts
 from services.chart_generator import generate_forecast_chart, generate_history_analysis_chart
-from services.model_evaluator import evaluate_models_for_spot
+from services.model_evaluator import evaluate_models_for_spot, record_all_daily_model_accuracy
 from services.gear_calculator import calculate_gear_sizes
 from services.vk_bot import start_vk_bot_thread
 from services.alert_service import check_all_live_spikes, check_all_evening_forecasts
@@ -63,6 +63,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(fetch_water_level_online, CronTrigger(hour="9,14,20", minute=15), id="water_level_poll")
     scheduler.add_job(check_all_evening_forecasts, CronTrigger(hour=20, minute=0), id="evening_alert")
     scheduler.add_job(purge_old_data, CronTrigger(hour=3, minute=0), id="db_purge")
+    scheduler.add_job(record_all_daily_model_accuracy, CronTrigger(hour=4, minute=0), id="model_accuracy_calc")
     scheduler.start()
     logger.info("Scheduler started for stations, forecasts, alerts, and water level.")
 

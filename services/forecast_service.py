@@ -13,7 +13,7 @@ if str(BASE_DIR) not in sys.path:
 
 from collections import defaultdict
 from config import load_spots, get_spot_by_id
-from db import save_forecasts, get_latest_forecast_snapshots
+from db import save_forecasts, get_latest_forecast_snapshots, save_forecast_verification
 
 logger = logging.getLogger("forecast_service")
 
@@ -438,8 +438,9 @@ def update_spot_forecast(spot_id: str, force: bool = False) -> Optional[List[Dic
 
         try:
             save_forecasts(spot_id, fetch_ts, db_rows)
+            save_forecast_verification(spot_id, fetch_ts, db_rows)
         except Exception as e:
-            logger.warning(f"Error saving forecast snapshots for {spot_id}: {e}")
+            logger.warning(f"Error saving forecast snapshots/verification for {spot_id}: {e}")
 
         FORECAST_CACHE[spot_id] = (now_ts, processed)
         return processed
