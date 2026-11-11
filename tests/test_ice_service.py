@@ -205,6 +205,24 @@ class TestIcePhysicsAndClassify(unittest.TestCase):
         self.assertEqual(st_green["color"], "green")
         self.assertEqual(st_green["emoji"], "🟢")
 
+    def test_spots_json_ice_config(self):
+        """Verifies Step 2: water spots have valid 'ice' blocks and land spot airport_cherepovets does not."""
+        from config import load_spots
+        spots = load_spots()
+        self.assertEqual(len(spots), 19)
+        by_id = {s["id"]: s for s in spots}
+        self.assertNotIn("ice", by_id["airport_cherepovets"])
+        for sid, s in by_id.items():
+            if sid == "airport_cherepovets":
+                continue
+            self.assertIn("ice", s)
+            ic = s["ice"]
+            self.assertTrue(ic["enabled"])
+            self.assertIn(ic["exposure"], ("closed", "open"))
+            expected_depth = 2.0 if ic["exposure"] == "closed" else 5.0
+            self.assertEqual(ic["depth_mixed_m"], expected_depth)
+            self.assertEqual(ic["depth_surface_m"], 0.5)
+            self.assertIsInstance(ic["current_risk"], bool)
 
 if __name__ == "__main__":
     unittest.main()

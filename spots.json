@@ -20,7 +20,15 @@
       "SE"
     ],
     "region_group": "cherepovets",
-    "is_default": true
+    "is_default": true,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "vichelovo",
@@ -42,7 +50,15 @@
       "W"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "gorodishhe",
@@ -62,7 +78,15 @@
       "W"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "kostyaevka",
@@ -85,7 +109,15 @@
       "SE"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "myaksa",
@@ -104,7 +136,15 @@
       "WSW"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "kostinskoe",
@@ -126,7 +166,15 @@
       "W"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "sheksna_city",
@@ -148,7 +196,15 @@
       "S"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": true,
+      "notes": "Река Шексна — постоянное течение"
+    }
   },
   {
     "id": "sheksna_reservoir",
@@ -168,7 +224,15 @@
       "N"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": true,
+      "notes": "Выше шлюза, близость судового хода / течения"
+    }
   },
   {
     "id": "suda_mouth",
@@ -187,7 +251,15 @@
       "E"
     ],
     "region_group": "cherepovets",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": true,
+      "notes": "Устье реки Суда — промоины на течении"
+    }
   },
   {
     "id": "airport_cherepovets",
@@ -227,7 +299,15 @@
       "NE"
     ],
     "region_group": "yaroslavl",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "fedorkovo",
@@ -247,7 +327,15 @@
       "NW"
     ],
     "region_group": "yaroslavl",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "koprino",
@@ -267,7 +355,15 @@
       "WSW"
     ],
     "region_group": "yaroslavl",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": true,
+      "notes": "Бухта / акватория Волги, течение на фарватере"
+    }
   },
   {
     "id": "prusovo",
@@ -288,7 +384,15 @@
       "SSE"
     ],
     "region_group": "yaroslavl",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": true,
+      "notes": "Река Волга — течение"
+    }
   },
   {
     "id": "velikoe_yakhrobol",
@@ -308,7 +412,15 @@
       "WSW"
     ],
     "region_group": "yaroslavl",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 2.0,
+      "depth_surface_m": 0.5,
+      "exposure": "closed",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "kubenskoe",
@@ -328,7 +440,15 @@
       "SSE"
     ],
     "region_group": "lakes",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "pleshcheevo",
@@ -351,7 +471,15 @@
       "NW"
     ],
     "region_group": "lakes",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "beloe",
@@ -374,7 +502,15 @@
       "E"
     ],
     "region_group": "lakes",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   },
   {
     "id": "vytegra",
@@ -393,6 +529,14 @@
       "SW"
     ],
     "region_group": "lakes",
-    "is_default": false
+    "is_default": false,
+    "ice": {
+      "enabled": true,
+      "depth_mixed_m": 5.0,
+      "depth_surface_m": 0.5,
+      "exposure": "open",
+      "current_risk": false,
+      "notes": ""
+    }
   }
 ]
