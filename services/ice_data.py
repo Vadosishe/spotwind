@@ -340,6 +340,9 @@ def _assemble_spot_ice_summary(
     mid_state["h_s_cm"] = round(statistics.median(cur_h_s_vals), 1)
     mid_state["bear_kg"] = round(3.5 * (mid_state["h_eff_cm"] ** 2), 1) if mid_state["h_eff_cm"] > 0 else 0.0
     mid_state["slush_flooding"] = any(bool(s.get("slush_flooding") or s.get("slush_recent")) for s in cur_states)
+    div_candidates = [s.get("divergent_report") for s in cur_states if s.get("divergent_report")]
+    if div_candidates:
+        mid_state["divergent_report"] = div_candidates[0]
 
     freeze_dates = [mr["freeze_time"] for mr in model_results.values() if mr.get("freeze_time")]
     reach_7_dates = [mr["reach_7_time"] for mr in model_results.values() if mr.get("reach_7_time")]

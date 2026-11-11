@@ -161,8 +161,8 @@ class TestIcePhysicsAndClassify(unittest.TestCase):
         reports = [{
             "reported_at": int(rep_dt.timestamp()),
             "kind": "thickness",
-            "value": 16.0,   # total 16 cm
-            "value2": 4.0,   # white 4 cm -> black 12 cm -> eff = 14 cm
+            "value": 7.0,    # total 7 cm (< model + 8 cm threshold)
+            "value2": 2.0,   # white 2 cm -> black 5 cm -> eff = 6 cm
             "value3": 0.0,   # snow 0 cm
         }]
         # Without reports starting from warm water T_w=5
@@ -170,13 +170,13 @@ class TestIcePhysicsAndClassify(unittest.TestCase):
         hist_no_rep = run_season(inputs, self.closed_params, reports=[], initial_state=init_warm)
         self.assertEqual(hist_no_rep[-1]["phase"], "A")
 
-        # With report at 04:00 -> jumps directly to Phase B (12 cm black + 4 cm white) and keeps growing until 09:00
+        # With report at 04:00 -> jumps directly to Phase B (5 cm black + 2 cm white) and keeps growing until 09:00
         hist_with_rep = run_season(inputs, self.closed_params, reports=reports, initial_state=init_warm)
         self.assertEqual(hist_with_rep[4]["phase"], "B")
-        self.assertAlmostEqual(hist_with_rep[4]["h_black_cm"], 12.0, places=1)
-        self.assertAlmostEqual(hist_with_rep[4]["h_white_cm"], 4.0, places=1)
-        self.assertAlmostEqual(hist_with_rep[4]["h_eff_cm"], 14.0, places=1)
-        self.assertGreater(hist_with_rep[-1]["h_eff_cm"], 14.0)
+        self.assertAlmostEqual(hist_with_rep[4]["h_black_cm"], 5.0, places=1)
+        self.assertAlmostEqual(hist_with_rep[4]["h_white_cm"], 2.0, places=1)
+        self.assertAlmostEqual(hist_with_rep[4]["h_eff_cm"], 6.0, places=1)
+        self.assertGreater(hist_with_rep[-1]["h_eff_cm"], 6.0)
 
     def test_classify_never_green_without_fresh_valid_report(self):
         """Status is NEVER green without fresh report, expires on >3d or >6h thaw, and blocked by current_risk."""
@@ -208,17 +208,73 @@ class TestIcePhysicsAndClassify(unittest.TestCase):
         self.assertEqual(st_thaw["color"], "yellow")
         self.assertNotEqual(st_thaw["emoji"], "🟢")
 
-        # 4. Fresh report >= 15 cm with current_risk=True -> stays yellow
+        # 4. Fresh report >= 15 cm (with photo) with current_risk=True -> stays yellow
+        photo_rep = [{"reported_at": rep_ts, "peer_id": 101, "kind": "thickness", "value": 18.0, "photo_url": "/media/ice/1.jpg"}]
         risk_params = {**self.closed_params, "current_risk": True}
-        st_risk = classify(thick_state, reports=fresh_rep, params=risk_params, now_ts=now_ts)
+        st_risk = classify(thick_state, reports=photo_rep, params=risk_params, now_ts=now_ts)
         self.assertEqual(st_risk["color"], "yellow")
         self.assertNotEqual(st_risk["emoji"], "🟢")
 
-        # 5. Fresh report >= 15 cm, no thaw, current_risk=False -> GREEN!
-        st_green = classify(thick_state, reports=fresh_rep, params=self.closed_params, now_ts=now_ts)
+        # 5. L2 Case (1a/1b): 1 unphotographed report >= 15 -> stays yellow; photo OR 2 authors <48h -> GREEN
+        unphoto_rep = [{"reported_at": rep_ts, "peer_id": 101, "kind": "thickness", "value": 18.0}]
+        self.assertEqual(classify(thick_state, reports=unphoto_rep, params=self.closed_params, now_ts=now_ts)["color"], "yellow")
+
+        same_author_2 = [
+            {"reported_at": rep_ts - 3600, "peer_id": 101, "kind": "thickness", "value": 16.0},
+            {"reported_at": rep_ts, "peer_id": 101, "kind": "thickness", "value": 18.0},
+        ]
+        self.assertEqual(classify(thick_state, reports=same_author_2, params=self.closed_params, now_ts=now_ts)["color"], "yellow")
+
+        too_far_2 = [
+            {"reported_at": rep_ts - 50 * 3600, "peer_id": 101, "kind": "thickness", "value": 16.0},
+            {"reported_at": rep_ts, "peer_id": 202, "kind": "thickness", "value": 18.0},
+        ]
+        self.assertEqual(classify(thick_state, reports=too_far_2, params=self.closed_params, now_ts=now_ts)["color"], "yellow")
+
+        two_authors_48h = [
+            {"reported_at": rep_ts - 10 * 3600, "peer_id": 101, "kind": "thickness", "value": 16.0},
+            {"reported_at": rep_ts, "peer_id": 202, "kind": "thickness", "value": 18.0},
+        ]
+        st_two = classify(thick_state, reports=two_authors_48h, params=self.closed_params, now_ts=now_ts)
+        self.assertEqual(st_two["code"], "snowkite_ready")
+        self.assertEqual(st_two["emoji"], "🟢")
+
+        st_green = classify(thick_state, reports=photo_rep, params=self.closed_params, now_ts=now_ts)
         self.assertEqual(st_green["code"], "snowkite_ready")
         self.assertEqual(st_green["color"], "green")
         self.assertEqual(st_green["emoji"], "🟢")
+
+    def test_divergent_report_not_assimilated_until_corroborated(self):
+        """L2 Case 2: outlier > 2x model and +8 cm is NOT applied automatically, returns divergent status."""
+        init_thin = _build_state("2026-11-25T00:00", "B", 0.0, 0.05, 0.0, 0.0)
+        inputs = [
+            {"time": f"2026-11-25T{h:02d}:00", "t_air": -2.0, "wind": 2.0, "cloud": 100.0, "sw": 0.0, "snowfall_cm": 0.0, "rain_mm": 0.0}
+            for h in range(12)
+        ]
+        rep_dt = datetime.datetime(2026, 11, 25, 6, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=3)))
+        rep_ts = int(rep_dt.timestamp())
+        now_ts = int((rep_dt + datetime.timedelta(hours=5)).timestamp())
+
+        outlier = [{"id": 77, "reported_at": rep_ts, "peer_id": 111, "kind": "thickness", "value": 20.0}]
+        hist = run_season(inputs, self.closed_params, reports=outlier, initial_state=init_thin)
+        # Model should NOT jump to 20 cm — remains near ~5 cm
+        self.assertLess(hist[-1]["h_eff_cm"], 7.0)
+        self.assertIn("divergent_report", hist[-1])
+
+        st_div = classify(hist[-1], reports=outlier, params=self.closed_params, now_ts=now_ts)
+        self.assertEqual(st_div["code"], "discrepant_report")
+        self.assertIn("расходится с моделью", st_div["label"].lower())
+
+        # Second independent author confirms 19 cm within 48h -> assimilated and verified
+        two_reps = [
+            {"id": 77, "reported_at": rep_ts, "peer_id": 111, "kind": "thickness", "value": 20.0},
+            {"id": 78, "reported_at": rep_ts + 3600, "peer_id": 222, "kind": "thickness", "value": 19.0},
+        ]
+        hist_corr = run_season(inputs, self.closed_params, reports=two_reps, initial_state=init_thin)
+        self.assertGreaterEqual(hist_corr[-1]["h_eff_cm"], 19.0)
+        st_ok = classify(hist_corr[-1], reports=two_reps, params=self.closed_params, now_ts=now_ts)
+        self.assertEqual(st_ok["code"], "snowkite_ready")
+        self.assertEqual(st_ok["emoji"], "🟢")
 
     def test_spots_json_ice_config(self):
         """Verifies Step 2: water spots have valid 'ice' blocks and land spot airport_cherepovets does not."""

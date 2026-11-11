@@ -799,6 +799,33 @@ def get_ice_reports(spot_id: str, limit: int = 20, since_ts: Optional[int] = Non
         logger.error(f"Error getting ice_reports for {spot_id}: {e}")
         return []
 
+def get_ice_report_by_id(report_id: int) -> Optional[Dict[str, Any]]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM ice_reports WHERE id = ?", (int(report_id),))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+    except Exception as e:
+        logger.error(f"Error fetching ice_report {report_id}: {e}")
+        return None
+
+def delete_ice_report(report_id: int) -> Optional[Dict[str, Any]]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM ice_reports WHERE id = ?", (int(report_id),))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            deleted = dict(row)
+            cursor.execute("DELETE FROM ice_reports WHERE id = ?", (int(report_id),))
+            conn.commit()
+            return deleted
+    except Exception as e:
+        logger.error(f"Error deleting ice_report {report_id}: {e}")
+        return None
+
 def get_last_user_ice_report_time(peer_id: int, spot_id: str) -> int:
     try:
         with closing(get_connection()) as conn:

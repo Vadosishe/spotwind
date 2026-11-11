@@ -23,7 +23,7 @@ from vk_api.upload import VkUpload
 from vk_api.keyboard import VkKeyboard, VkKeyboardColor
 from vk_api.utils import get_random_id
 
-from config import VK_GROUP_TOKEN, load_spots, get_spot_by_id, get_default_spot, get_msk_now, msk_from_timestamp
+from config import VK_GROUP_TOKEN, load_spots, get_spot_by_id, get_default_spot, get_msk_now, msk_from_timestamp, get_admin_peer_ids
 from db import (
     get_latest_station_reading,
     get_station_history,
@@ -34,6 +34,7 @@ from db import (
     remove_user_subscription,
     get_subscribed_chats,
     save_ice_report,
+    delete_ice_report,
     get_last_user_ice_report_time,
     add_ice_subscription,
     remove_ice_subscription,
@@ -760,7 +761,8 @@ def format_spot_ice_detail_text(detail: Dict[str, Any]) -> str:
             else:
                 v_str = "шуга"
             photo_suffix = " 📷" if rep.get("photo_url") else ""
-            lines.append(f"• {rep['time_msk']}: {v_str} — {author_link}{photo_suffix}")
+            id_prefix = f"#{rep['id']} " if rep.get("id") else ""
+            lines.append(f"• {id_prefix}{rep['time_msk']}: {v_str} — {author_link}{photo_suffix}")
 
     lines.append(f"\n⚠️ {detail.get('disclaimer', DISCLAIMER_TEXT)}")
     return "\n".join(lines)
@@ -1135,6 +1137,9 @@ def handle_message(vk, upload: VkUpload, event):
 
         author_name = _resolve_vk_author_name(vk, uid)
         photo_url = extract_event_photo_url(event)
+        prev_detail = get_spot_ice_detail(spot["id"], allow_fetch=False)
+        prev_model_cm = float((prev_detail or {}).get("current", {}).get("h_eff_cm", 0.0)) if (prev_detail and prev_detail.get("current")) else 0.0
+
         rep_id = save_ice_report(
             spot_id=spot["id"],
             peer_id=uid,
@@ -1146,11 +1151,22 @@ def handle_message(vk, upload: VkUpload, event):
             value3=value3,
             photo_url=photo_url,
         )
-        recompute_spot_ice(spot, now_ts=now_ts)
+        new_summary = recompute_spot_ice(spot, now_ts=now_ts)
+        is_divergent = bool(new_summary and new_summary.get("status", {}).get("code") == "discrepant_report")
+
         if kind == "thickness" and value is not None:
             wh = min(float(value), float(value2 or 0.0))
             eff_cm = (float(value) - wh) + 0.5 * wh
-            if eff_cm >= 15.0:
+            if not is_divergent and prev_detail and prev_detail.get("current"):
+                is_divergent = (eff_cm > 2.0 * prev_model_cm) and ((eff_cm - prev_model_cm) >= 8.0)
+
+            if is_divergent:
+                try:
+                    from services.alert_service import notify_admins_divergent_ice_report
+                    notify_admins_divergent_ice_report(spot["id"], spot["name"], rep_id or 0, eff_cm, prev_model_cm, author_name, uid)
+                except Exception as e_adm:
+                    logger.warning(f"Failed notifying admins about divergent report: {e_adm}")
+            elif eff_cm >= 15.0:
                 try:
                     from services.alert_service import notify_ice_report_15cm
                     notify_ice_report_15cm(spot["id"], spot["name"], eff_cm, author_name, uid, rep_id or now_ts)
@@ -1159,8 +1175,18 @@ def handle_message(vk, upload: VkUpload, event):
 
         author_link = f"[id{uid}|{author_name}]"
         photo_note = " (с фото 📷)" if photo_url else ""
+        rep_tag = f" #{rep_id}" if rep_id else ""
+        if is_divergent:
+            send(
+                f"⚠️ Замер{rep_tag} для спота «{spot['name']}» ({desc}) зафиксирован, "
+                f"но расходится с моделью ({prev_model_cm:.1f} см) — к расчёту не применён, нужен второй замер.\n"
+                f"• Автор: {author_link}\n\n"
+                f"⚠️ {DISCLAIMER_TEXT}"
+            )
+            return
+
         send(
-            f"✅ Замер для спота «{spot['name']}» сохранён{photo_note}!\n"
+            f"✅ Замер{rep_tag} для спота «{spot['name']}» сохранён{photo_note}!\n"
             f"• Зафиксировано: {desc}\n"
             f"• Автор: {author_link}\n"
             f"Модель пересчитана с учётом вашего замера. Детали: /лед {spot['name']}\n\n"
@@ -1188,6 +1214,26 @@ def handle_message(vk, upload: VkUpload, event):
         if not rest:
             all_ice = get_all_ice_summaries()
             send(format_all_ice_summary_text(all_ice))
+            return
+
+        if rest.startswith("удалит"):
+            uid = from_id or peer_id
+            if uid not in get_admin_peer_ids():
+                send(f"⛔ Удалять замеры могут только администраторы (ADMIN_PEER_IDS).\n\n⚠️ {DISCLAIMER_TEXT}")
+                return
+            m_del = re.search(r'\b(\d+)\b', rest)
+            if not m_del:
+                send(f"⚠️ Укажите ID замера: /лед удалить <id>\n\n⚠️ {DISCLAIMER_TEXT}")
+                return
+            rep_id_del = int(m_del.group(1))
+            deleted = delete_ice_report(rep_id_del)
+            if not deleted:
+                send(f"⚠️ Замер #{rep_id_del} не найден.\n\n⚠️ {DISCLAIMER_TEXT}")
+                return
+            sp_del = get_spot_by_id(deleted["spot_id"])
+            if sp_del:
+                recompute_spot_ice(sp_del)
+            send(f"🗑 Замер #{rep_id_del} ({deleted['spot_id']}) удалён, расчёт обновлён.\n\n⚠️ {DISCLAIMER_TEXT}")
             return
 
         if rest.startswith("подписк"):

@@ -261,6 +261,47 @@ def _parse_report_hour(report: Dict[str, Any]) -> str:
     return _format_hour_msk(int(ts))
 
 
+def _report_eff_cm(rep: Dict[str, Any]) -> float:
+    if rep.get("kind") != "thickness":
+        return 0.0
+    tot = max(0.0, min(100.0, float(rep.get("value", 0.0) or 0.0)))
+    wh = max(0.0, min(tot, float(rep.get("value2") or 0.0)))
+    return (tot - wh) + 0.5 * wh
+
+
+def _is_divergent_from_model(rep_eff_cm: float, model_eff_cm: float) -> bool:
+    return (rep_eff_cm > 2.0 * model_eff_cm) and ((rep_eff_cm - model_eff_cm) >= 8.0)
+
+
+def _is_corroborated_thickness_report(
+    rep: Dict[str, Any],
+    all_reports: Optional[List[Dict[str, Any]]],
+    window_sec: int = 48 * 3600,
+) -> bool:
+    """True when another distinct author reported a consistent thickness within 48h."""
+    if not all_reports or rep.get("kind") != "thickness":
+        return False
+    pa = rep.get("peer_id")
+    ta = int(rep.get("reported_at", 0) or 0)
+    eff_a = _report_eff_cm(rep)
+    if pa is None or pa <= 0 or eff_a <= 0.0:
+        return False
+    for other in all_reports:
+        if other.get("kind") != "thickness":
+            continue
+        pb = other.get("peer_id")
+        tb = int(other.get("reported_at", 0) or 0)
+        if pb is None or pb <= 0 or pb == pa:
+            continue
+        if abs(tb - ta) > window_sec:
+            continue
+        eff_b = _report_eff_cm(other)
+        # Corroborated if second author also confirms thick ice consistent with outlier
+        if eff_b > 0.0 and min(eff_a, eff_b) >= 0.6 * max(eff_a, eff_b):
+            return True
+    return False
+
+
 def _apply_report_to_state(state: Dict[str, Any], report: Dict[str, Any]) -> Dict[str, Any]:
     kind = report.get("kind", "")
     t_str = str(state.get("time", ""))
@@ -367,6 +408,8 @@ def run_season(
     season_hours = sorted_inputs[start_idx:]
     history: List[Dict[str, Any]] = []
     flood_countdown = 0
+    active_divergent: Optional[Dict[str, Any]] = None
+    divergent_thaw_hours = 0
 
     for hour in season_hours:
         h_time = str(hour.get("time", ""))
@@ -380,8 +423,30 @@ def run_season(
             cur_state = step_phase_a(cur_state, hour, params)
             flood_countdown = 0
 
+        if active_divergent is not None and float(hour.get("t_air", 0.0) or 0.0) > 0.0:
+            divergent_thaw_hours += 1
+            if divergent_thaw_hours > 6:
+                active_divergent = None
+
         if h_time in reports_by_hour:
             for rep in reports_by_hour[h_time]:
+                if rep.get("kind") == "thickness":
+                    rep_eff = _report_eff_cm(rep)
+                    model_eff = float(cur_state.get("h_eff_cm", 0.0))
+                    if _is_divergent_from_model(rep_eff, model_eff) and not _is_corroborated_thickness_report(rep, reports):
+                        active_divergent = {
+                            **rep,
+                            "rep_eff_cm": round(rep_eff, 1),
+                            "model_h_eff_cm": round(model_eff, 1),
+                        }
+                        divergent_thaw_hours = 0
+                        continue
+                    active_divergent = None
+                    divergent_thaw_hours = 0
+                else:
+                    active_divergent = None
+                    divergent_thaw_hours = 0
+
                 cur_state = _apply_report_to_state(cur_state, rep)
                 if cur_state["phase"] != "B":
                     flood_countdown = 0
@@ -389,6 +454,9 @@ def run_season(
         if cur_state["phase"] == "B" and (cur_state.get("slush_flooding") or flood_countdown > 0):
             cur_state = dict(cur_state)
             cur_state["slush_recent"] = True
+        if active_divergent is not None:
+            cur_state = dict(cur_state)
+            cur_state["divergent_report"] = active_divergent
 
         history.append(cur_state)
 
@@ -411,20 +479,21 @@ def _report_thaw_hours(report: Dict[str, Any], inputs: Optional[List[Dict[str, A
     return thaw
 
 
-def get_valid_fresh_report(
+def get_valid_fresh_reports(
     reports: Optional[List[Dict[str, Any]]],
     now_ts: int,
     inputs: Optional[List[Dict[str, Any]]] = None,
     kinds: Optional[tuple] = None,
-) -> Optional[Dict[str, Any]]:
+) -> List[Dict[str, Any]]:
     """
-    Returns the latest valid report matching `kinds` that is <= 3 days old
-    and has accumulated <= 6 thaw hours (T_a > 0) since reporting.
+    Returns all valid reports matching `kinds` that are <= 3 days old
+    and have accumulated <= 6 thaw hours (T_a > 0) since reporting, newest first.
     """
     if not reports:
-        return None
+        return []
     now_str = _format_hour_msk(now_ts)
     candidates = sorted(reports, key=lambda r: int(r.get("reported_at", 0) or 0), reverse=True)
+    valid: List[Dict[str, Any]] = []
     for rep in candidates:
         if kinds and rep.get("kind") not in kinds:
             continue
@@ -433,8 +502,18 @@ def get_valid_fresh_report(
             continue
         if _report_thaw_hours(rep, inputs, now_str) > 6:
             continue
-        return rep
-    return None
+        valid.append(rep)
+    return valid
+
+
+def get_valid_fresh_report(
+    reports: Optional[List[Dict[str, Any]]],
+    now_ts: int,
+    inputs: Optional[List[Dict[str, Any]]] = None,
+    kinds: Optional[tuple] = None,
+) -> Optional[Dict[str, Any]]:
+    valid = get_valid_fresh_reports(reports, now_ts, inputs=inputs, kinds=kinds)
+    return valid[0] if valid else None
 
 
 def get_wetsuit_advice(t_w: float) -> str:
@@ -447,6 +526,48 @@ def get_wetsuit_advice(t_w: float) -> str:
     return "Ледяная вода: только сухой гидрокостюм (сухарь) с термобельём, шлемом и варежками!"
 
 
+def _has_green_verification(
+    valid_thick_reps: List[Dict[str, Any]],
+    all_reports: Optional[List[Dict[str, Any]]],
+    h_eff_model_cm: float,
+) -> tuple[bool, Optional[Dict[str, Any]]]:
+    """
+    Checks L2 verification rules for green status:
+      (a) fresh thickness report >= 15 cm WITH photo, OR
+      (b) two thickness reports >= 15 cm from distinct authors within 48h.
+    Uncorroborated divergent reports do not qualify.
+    """
+    non_divergent_15 = []
+    for rep in valid_thick_reps:
+        eff = _report_eff_cm(rep)
+        if eff < 15.0:
+            continue
+        if _is_divergent_from_model(eff, h_eff_model_cm) and not _is_corroborated_thickness_report(rep, all_reports):
+            continue
+        non_divergent_15.append(rep)
+
+    for rep in non_divergent_15:
+        if rep.get("photo_url"):
+            return True, rep
+
+    for i in range(len(non_divergent_15)):
+        ra = non_divergent_15[i]
+        pa = ra.get("peer_id")
+        if pa is None or pa <= 0:
+            continue
+        ta = int(ra.get("reported_at", 0) or 0)
+        for j in range(i + 1, len(non_divergent_15)):
+            rb = non_divergent_15[j]
+            pb = rb.get("peer_id")
+            if pb is None or pb <= 0 or pb == pa:
+                continue
+            tb = int(rb.get("reported_at", 0) or 0)
+            if abs(ta - tb) <= 48 * 3600:
+                return True, ra
+
+    return False, None
+
+
 def classify(
     state: Dict[str, Any],
     reports: Optional[List[Dict[str, Any]]] = None,
@@ -457,8 +578,9 @@ def classify(
 ) -> Dict[str, Any]:
     """
     Produces rider-facing status badge, color, advice, source marker, and safety disclaimer.
-    Green ('snowkite_ready') is ONLY issued with a fresh <=3d thickness report >= 15 cm h_eff,
-    <=6h thaw since report, and current_risk == False.
+    Green ('snowkite_ready') requires current_risk == False AND either:
+      (a) valid fresh report >= 15 cm with photo, or
+      (b) two valid reports >= 15 cm from distinct authors within 48h.
     """
     params = params or {}
     if now_ts is None:
@@ -474,16 +596,51 @@ def classify(
     bear_kg = float(state.get("bear_kg", 0.0))
     slush_flooding = bool(state.get("slush_flooding") or state.get("slush_recent"))
 
-    fresh_ice_rep = get_valid_fresh_report(reports, now_ts, inputs=inputs, kinds=("thickness",))
+    valid_thick_reps = get_valid_fresh_reports(reports, now_ts, inputs=inputs, kinds=("thickness",))
+    fresh_ice_rep = valid_thick_reps[0] if valid_thick_reps else None
     fresh_shuga_rep = get_valid_fresh_report(reports, now_ts, inputs=inputs, kinds=("shuga", "shore_ice"))
     fresh_open_rep = get_valid_fresh_report(reports, now_ts, inputs=inputs, kinds=("open_water",))
 
-    # Determine which human report most recently applies to qualitative state
     latest_qual_rep = get_valid_fresh_report(
         reports, now_ts, inputs=inputs, kinds=("thickness", "shuga", "shore_ice", "open_water")
     )
-
     slush_note = "Наледь / мокрый снег на льду" if slush_flooding else None
+
+    # Check if latest fresh report diverged drastically from model (> 2x and >= +8 cm) without corroboration
+    div_rep = state.get("divergent_report")
+    if div_rep:
+        div_ts = int(div_rep.get("reported_at", 0) or 0)
+        still_present = (reports is None) or any(
+            int(r.get("reported_at", 0) or 0) == div_ts and r.get("peer_id") == div_rep.get("peer_id")
+            for r in (reports or [])
+        )
+        if not still_present or (now_ts - div_ts) > 3 * 86400 or _is_corroborated_thickness_report(div_rep, reports):
+            div_rep = None
+
+    if div_rep is None and fresh_ice_rep:
+        r_eff = _report_eff_cm(fresh_ice_rep)
+        if _is_divergent_from_model(r_eff, h_eff_cm) and not _is_corroborated_thickness_report(fresh_ice_rep, reports):
+            div_rep = {**fresh_ice_rep, "rep_eff_cm": round(r_eff, 1), "model_h_eff_cm": round(h_eff_cm, 1)}
+
+    if div_rep is not None:
+        rep_id_tag = f"#{div_rep['id']} " if div_rep.get("id") else ""
+        r_eff = float(div_rep.get("rep_eff_cm", _report_eff_cm(div_rep)))
+        m_eff = float(div_rep.get("model_h_eff_cm", h_eff_cm))
+        return {
+            "code": "discrepant_report",
+            "emoji": "⚠️",
+            "color": "amber",
+            "label": "⚠️ Замер расходится с моделью — нужен второй замер",
+            "advice": (
+                f"Замер {rep_id_tag}({r_eff:.1f} см) более чем вдвое и на {max(0.0, r_eff - m_eff):.1f} см "
+                f"превышает модель ({m_eff:.1f} см) и не применён автоматически. Нужен второй независимый замер."
+            ),
+            "source": "модель",
+            "report": div_rep,
+            "slush_note": slush_note,
+            "bear_kg": bear_kg,
+            "disclaimer": DISCLAIMER_TEXT,
+        }
 
     if phase == "shuga" or (fresh_shuga_rep and (not fresh_ice_rep or fresh_shuga_rep["reported_at"] >= fresh_ice_rep["reported_at"])):
         return {
@@ -556,23 +713,19 @@ def classify(
             "disclaimer": DISCLAIMER_TEXT,
         }
 
-    # h_eff_cm >= 15.0
-    rep_eff_cm = 0.0
-    if fresh_ice_rep:
-        tot = float(fresh_ice_rep.get("value", 0.0) or 0.0)
-        wh = min(tot, float(fresh_ice_rep.get("value2") or 0.0))
-        rep_eff_cm = (tot - wh) + 0.5 * wh
-
-    if fresh_ice_rep and rep_eff_cm >= 15.0:
+    # h_eff_cm >= 15.0 -> verify strict green gate
+    green_ok, verifying_rep = _has_green_verification(valid_thick_reps, reports, h_eff_cm)
+    if green_ok and verifying_rep:
+        ver_eff_cm = _report_eff_cm(verifying_rep)
         if current_risk:
             return {
                 "code": "model_ready",
                 "emoji": "🟡",
                 "color": "yellow",
                 "label": "🟡 Осторожно: течение / устье",
-                "advice": f"Свежий замер: {rep_eff_cm:.1f} см (по расчёту {h_eff_cm:.1f} см), но у спота повышенный риск промоин из-за течения — статус ограничен жёлтым.",
+                "advice": f"Свежий замер: {ver_eff_cm:.1f} см (по расчёту {h_eff_cm:.1f} см), но у спота повышенный риск промоин из-за течения — статус ограничен жёлтым.",
                 "source": "замер",
-                "report": fresh_ice_rep,
+                "report": verifying_rep,
                 "slush_note": slush_note,
                 "bear_kg": bear_kg,
                 "disclaimer": DISCLAIMER_TEXT,
@@ -582,20 +735,21 @@ def classify(
             "emoji": "🟢",
             "color": "green",
             "label": "🟢 Сноукайт",
-            "advice": f"Подтверждено замером ({rep_eff_cm:.1f} см эфф.), нагрузка до ~{bear_kg:.0f} кг. Следите за промоинами и берите спасалки.",
+            "advice": f"Подтверждено замером ({ver_eff_cm:.1f} см эфф.), нагрузка до ~{bear_kg:.0f} кг. Следите за промоинами и берите спасалки.",
             "source": "замер",
-            "report": fresh_ice_rep,
+            "report": verifying_rep,
             "slush_note": slush_note,
             "bear_kg": bear_kg,
             "disclaimer": DISCLAIMER_TEXT,
         }
 
+    hint = "ждём замер с фото или подтверждение от второго автора." if fresh_ice_rep else "ждём подтверждающий замер с места (с фото или от двух человек)."
     return {
         "code": "model_ready",
         "emoji": "🟡",
         "color": "yellow",
         "label": "🟡 Модель: лёд держит",
-        "advice": f"По модели {h_eff_cm:.1f} см (безопасная оценка), ждём подтверждающий замер с места.",
+        "advice": f"По модели {h_eff_cm:.1f} см (безопасная оценка), {hint}",
         "source": "модель",
         "report": latest_qual_rep,
         "slush_note": slush_note,

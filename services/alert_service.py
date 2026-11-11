@@ -9,7 +9,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-from config import load_spots, get_spot_by_id, get_msk_now
+from config import load_spots, get_spot_by_id, get_msk_now, get_admin_peer_ids
 from db import (
     get_latest_station_reading,
     get_station_history,
@@ -212,4 +212,27 @@ def notify_ice_report_15cm(spot_id: str, spot_name: str, eff_cm: float, author_n
         f"⚠️ {DISCLAIMER_TEXT}"
     )
     send_direct_messages(peers, msg)
+
+
+def notify_admins_divergent_ice_report(
+    spot_id: str,
+    spot_name: str,
+    report_id: Any,
+    rep_eff_cm: float,
+    model_eff_cm: float,
+    author_name: str,
+    author_peer_id: int,
+):
+    admins = get_admin_peer_ids()
+    if not admins:
+        return
+    msg = (
+        f"⚠️ РАСХОЖДЕНИЕ ЗАМЕРА С МОДЕЛЬЮ · {spot_name}\n\n"
+        f"• Замер #{report_id}: {rep_eff_cm:.1f} см эфф.\n"
+        f"• Модель сейчас: {model_eff_cm:.1f} см\n"
+        f"• Автор: [id{author_peer_id}|{author_name}]\n\n"
+        f"Замер НЕ применён к модели. Проверить / удалить: /лед удалить {report_id}\n\n"
+        f"⚠️ {DISCLAIMER_TEXT}"
+    )
+    send_direct_messages(admins, msg)
 

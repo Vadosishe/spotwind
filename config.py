@@ -24,6 +24,16 @@ VK_GROUP_TOKEN = os.getenv("VK_GROUP_TOKEN", "").strip()
 PORT = int(os.getenv("PORT", "8000"))
 HOST = os.getenv("HOST", "0.0.0.0")
 
+
+def get_admin_peer_ids() -> List[int]:
+    raw = os.getenv("ADMIN_PEER_IDS", "")
+    ids: List[int] = []
+    for part in raw.split(","):
+        p = part.strip()
+        if p and p.lstrip("-").isdigit():
+            ids.append(int(p))
+    return ids
+
 # Polling intervals in minutes
 STATION_POLL_INTERVAL_MINUTES = int(os.getenv("STATION_POLL_INTERVAL", "5"))
 FORECAST_POLL_INTERVAL_MINUTES = int(os.getenv("FORECAST_POLL_INTERVAL", "60"))

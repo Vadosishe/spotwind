@@ -218,15 +218,15 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         self.assertIn("Поляна", msg_all)
         self.assertIn(DISCLAIMER_TEXT, msg_all)
 
-        # 2. /лед 16 поляна белый 2 снег 3 + attached photo -> saves report, notifies author, disclaimer, blocks second report <1h
+        # 2. /лед 10 поляна белый 2 снег 3 + attached photo -> saves report, notifies author, disclaimer, blocks second report <1h
         mock_vk.reset_mock()
         ev_rep = {
             "object": {
                 "message": {
-                    "text": "/лед 16 поляна белый 2 снег 3",
+                    "text": "/лед 10 поляна белый 2 снег 3",
                     "peer_id": 5001,
                     "from_id": 5001,
-                    "attachments": [{"type": "photo", "photo": {"sizes": [{"width": 800, "height": 600, "url": "https://vk.com/photo_16.jpg"}]}}],
+                    "attachments": [{"type": "photo", "photo": {"sizes": [{"width": 800, "height": 600, "url": "https://vk.com/photo_10.jpg"}]}}],
                 }
             }
         }
@@ -244,21 +244,22 @@ class TestIceVkBotAndEvents(unittest.TestCase):
 
         # Check saved DB row fields
         conn = get_connection()
-        row = conn.execute("SELECT peer_id, author_name, kind, value, value2, value3, photo_url FROM ice_reports WHERE spot_id='polyana' ORDER BY id DESC LIMIT 1").fetchone()
+        row = conn.execute("SELECT id, peer_id, author_name, kind, value, value2, value3, photo_url FROM ice_reports WHERE spot_id='polyana' ORDER BY id DESC LIMIT 1").fetchone()
         conn.close()
         self.assertEqual(row["peer_id"], 5001)
         self.assertEqual(row["author_name"], "Иван Кайтер")
         self.assertEqual(row["kind"], "thickness")
-        self.assertEqual(row["value"], 16.0)
+        self.assertEqual(row["value"], 10.0)
         self.assertEqual(row["value2"], 2.0)
         self.assertEqual(row["value3"], 3.0)
-        self.assertEqual(row["photo_url"], "https://vk.com/photo_16.jpg")
+        self.assertEqual(row["photo_url"], "https://vk.com/photo_10.jpg")
 
-        # 3. /лед поляна -> detailed card + uploaded PNG chart + disclaimer + author link
+        # 3. /лед поляна -> detailed card + uploaded PNG chart + disclaimer + author link + report #id
         mock_vk.reset_mock()
         handle_message(mock_vk, mock_upload, {"object": {"message": {"text": "/лед поляна", "peer_id": 5002, "from_id": 5002}}})
         mock_upload.photo_messages.assert_called_once()
         msg_det = mock_vk.messages.send.call_args.kwargs["message"]
+        self.assertIn(f"#{row['id']}", msg_det)
         self.assertIn("[id5001|Иван Кайтер]", msg_det)
         self.assertIn(DISCLAIMER_TEXT, msg_det)
 
@@ -383,6 +384,53 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         table_txt = format_calibration_table(res)
         self.assertIn("2023", table_txt)
         self.assertIn(true_freeze, table_txt)
+
+    def test_l2_divergent_alert_and_admin_delete_report(self):
+        """Verifies L2 Cases 2 & 3: divergent report notifies ADMIN_PEER_IDS, and admin can delete via /лед удалить <id>."""
+        from unittest.mock import MagicMock
+        from services.vk_bot import handle_message
+
+        self._clear_reports_and_subs()
+        conn = get_connection()
+        has_rows = conn.execute("SELECT COUNT(*) FROM ice_inputs WHERE spot_id='polyana'").fetchone()[0]
+        conn.close()
+        if has_rows == 0:
+            TestIceDataPipeline().test_fetch_parse_refresh_and_recompute_with_mocked_open_meteo()
+
+        mock_vk = MagicMock()
+        mock_vk.users.get.return_value = [{"first_name": "Фейк", "last_name": "Юзер"}]
+        mock_upload = MagicMock()
+
+        # Submit huge outlier 25 cm when model ~4-5 cm -> divergent alert sent to admin
+        with patch.dict(os.environ, {"ADMIN_PEER_IDS": "777001, 777002"}), \
+             patch("services.alert_service.send_direct_messages") as mock_adm_dm:
+            handle_message(mock_vk, mock_upload, {"object": {"message": {"text": "/лед 25 поляна", "peer_id": 8801, "from_id": 8801}}})
+            msg_reply = mock_vk.messages.send.call_args.kwargs["message"]
+            self.assertIn("расходится с моделью", msg_reply)
+            mock_adm_dm.assert_called_once()
+            self.assertEqual(mock_adm_dm.call_args.args[0], [777001, 777002])
+            self.assertIn("/лед удалить", mock_adm_dm.call_args.args[1])
+
+        conn = get_connection()
+        rep_row = conn.execute("SELECT id FROM ice_reports WHERE spot_id='polyana' AND peer_id=8801").fetchone()
+        conn.close()
+        self.assertIsNotNone(rep_row)
+        rep_id = rep_row["id"]
+
+        # Non-admin tries to delete -> rejected
+        with patch.dict(os.environ, {"ADMIN_PEER_IDS": "777001"}):
+            handle_message(mock_vk, mock_upload, {"object": {"message": {"text": f"/лед удалить {rep_id}", "peer_id": 8801, "from_id": 8801}}})
+            self.assertIn("только администраторы", mock_vk.messages.send.call_args.kwargs["message"].lower())
+
+        # Admin deletes report -> removed from DB
+        with patch.dict(os.environ, {"ADMIN_PEER_IDS": "777001"}):
+            handle_message(mock_vk, mock_upload, {"object": {"message": {"text": f"/лед удалить {rep_id}", "peer_id": 777001, "from_id": 777001}}})
+            self.assertIn("удалён", mock_vk.messages.send.call_args.kwargs["message"].lower())
+
+        conn = get_connection()
+        gone = conn.execute("SELECT id FROM ice_reports WHERE id=?", (rep_id,)).fetchone()
+        conn.close()
+        self.assertIsNone(gone)
 
 
 if __name__ == "__main__":
