@@ -3,6 +3,7 @@ import datetime
 import math
 import sys
 import logging
+from contextlib import closing
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
@@ -30,49 +31,46 @@ def evaluate_models_for_spot(spot_id: str, days: int = 3) -> Dict[str, Any]:
     cutoff_ts = int(time.time()) - (days * 86400)
     now_str = get_msk_now().strftime("%Y-%m-%dT%H:00")
 
-    conn = get_connection()
-    cursor = conn.cursor()
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
 
-    # Get hourly aggregated actual readings from station
-    cursor.execute("""
-        SELECT 
-            strftime('%Y-%m-%dT%H:00', datetime(timestamp, 'unixepoch', '+3 hours')) as hour_str,
-            AVG(wind_avg) as actual_avg,
-            MAX(wind_max) as actual_gust
-        FROM station_readings
-        WHERE station_id = ? AND timestamp >= ?
-        GROUP BY hour_str
-        ORDER BY hour_str ASC
-    """, (station_id, cutoff_ts))
-    actual_rows = {row["hour_str"]: {"avg": row["actual_avg"], "gust": row["actual_gust"]} for row in cursor.fetchall()}
-
-    if not actual_rows:
-        conn.close()
-        return {"spot": spot["name"], "evaluated_hours": 0, "message": "Недостаточно данных с датчика"}
-
-    # 1. Primary evaluation: forecast_verif table (proper lead-time forecasts)
-    cursor.execute("""
-        SELECT target_time, model, wind_speed, wind_gust, lead_h
-        FROM forecast_verif
-        WHERE spot_id = ? AND issued_at >= ? AND target_time <= ?
-    """, (spot_id, cutoff_ts, now_str))
-    verif_rows = cursor.fetchall()
-
-    using_verif = len(verif_rows) > 0
-
-    if not using_verif:
-        # Fallback to forecast_snapshots if verification history is not yet populated
+        # Get hourly aggregated actual readings from station
         cursor.execute("""
-            SELECT target_time, model, wind_speed, wind_gust, 0 as lead_h
-            FROM forecast_snapshots
-            WHERE spot_id = ? AND target_time <= ?
-            GROUP BY target_time, model
-        """, (spot_id, now_str))
-        forecast_rows = cursor.fetchall()
-    else:
-        forecast_rows = verif_rows
+            SELECT 
+                strftime('%Y-%m-%dT%H:00', datetime(timestamp, 'unixepoch', '+3 hours')) as hour_str,
+                AVG(wind_avg) as actual_avg,
+                MAX(wind_max) as actual_gust
+            FROM station_readings
+            WHERE station_id = ? AND timestamp >= ?
+            GROUP BY hour_str
+            ORDER BY hour_str ASC
+        """, (station_id, cutoff_ts))
+        actual_rows = {row["hour_str"]: {"avg": row["actual_avg"], "gust": row["actual_gust"]} for row in cursor.fetchall()}
 
-    conn.close()
+        if not actual_rows:
+            return {"spot": spot["name"], "evaluated_hours": 0, "message": "Недостаточно данных с датчика"}
+
+        # 1. Primary evaluation: forecast_verif table (proper lead-time forecasts)
+        cursor.execute("""
+            SELECT target_time, model, wind_speed, wind_gust, lead_h
+            FROM forecast_verif
+            WHERE spot_id = ? AND issued_at >= ? AND target_time <= ?
+        """, (spot_id, cutoff_ts, now_str))
+        verif_rows = cursor.fetchall()
+
+        using_verif = len(verif_rows) > 0
+
+        if not using_verif:
+            # Fallback to forecast_snapshots if verification history is not yet populated
+            cursor.execute("""
+                SELECT target_time, model, wind_speed, wind_gust, 0 as lead_h
+                FROM forecast_snapshots
+                WHERE spot_id = ? AND target_time <= ?
+                GROUP BY target_time, model
+            """, (spot_id, now_str))
+            forecast_rows = cursor.fetchall()
+        else:
+            forecast_rows = verif_rows
 
     model_stats: Dict[str, Dict[str, Any]] = {}
 
@@ -167,22 +165,21 @@ def record_daily_model_accuracy(spot_id: str, date_str: Optional[str] = None, da
     if "rankings" not in eval_res or not eval_res["rankings"]:
         return
 
-    conn = get_connection()
-    cursor = conn.cursor()
-    for r in eval_res["rankings"]:
-        try:
-            cursor.execute("""
-                INSERT INTO model_accuracy (spot_id, date, model, mae_speed, rmse_speed, samples_count)
-                VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(spot_id, date, model) DO UPDATE SET
-                    mae_speed = excluded.mae_speed,
-                    rmse_speed = excluded.rmse_speed,
-                    samples_count = excluded.samples_count
-            """, (spot_id, date_str, r["model_key"], r["mae"], r["rmse"], r["samples"]))
-        except Exception:
-            pass
-    conn.commit()
-    conn.close()
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        for r in eval_res["rankings"]:
+            try:
+                cursor.execute("""
+                    INSERT INTO model_accuracy (spot_id, date, model, mae_speed, rmse_speed, samples_count)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(spot_id, date, model) DO UPDATE SET
+                        mae_speed = excluded.mae_speed,
+                        rmse_speed = excluded.rmse_speed,
+                        samples_count = excluded.samples_count
+                """, (spot_id, date_str, r["model_key"], r["mae"], r["rmse"], r["samples"]))
+            except Exception:
+                pass
+        conn.commit()
 
 def record_all_daily_model_accuracy():
     """Calculates daily accuracy for all spots with attached stations."""

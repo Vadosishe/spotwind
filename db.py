@@ -2,8 +2,12 @@ import sqlite3
 import time
 import datetime
 import json
+import logging
+from contextlib import closing
 from typing import List, Dict, Any, Optional
-from config import DB_PATH, get_spot_by_id, BASE_DIR, msk_from_timestamp
+from config import DB_PATH, get_spot_by_id, load_spots, BASE_DIR, msk_from_timestamp
+
+logger = logging.getLogger("db")
 
 def get_connection():
     conn = sqlite3.connect(DB_PATH, timeout=20.0)
@@ -14,199 +18,193 @@ def get_connection():
     return conn
 
 def init_db():
-    conn = get_connection()
-    cursor = conn.cursor()
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
 
-    # Station readings table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS station_readings (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            spot_id TEXT,
-            station_id TEXT NOT NULL,
-            timestamp INTEGER NOT NULL,
-            wind_min REAL,
-            wind_avg REAL NOT NULL,
-            wind_max REAL NOT NULL,
-            wind_dir REAL,
-            temperature REAL,
-            humidity REAL,
-            source TEXT DEFAULT 'direct',
-            dir_imputed INTEGER DEFAULT 0,
-            created_at INTEGER DEFAULT (strftime('%s', 'now')),
-            UNIQUE(station_id, timestamp)
-        );
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_station_readings ON station_readings(station_id, timestamp);")
+        # Station readings table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS station_readings (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spot_id TEXT,
+                station_id TEXT NOT NULL,
+                timestamp INTEGER NOT NULL,
+                wind_min REAL,
+                wind_avg REAL NOT NULL,
+                wind_max REAL NOT NULL,
+                wind_dir REAL,
+                temperature REAL,
+                humidity REAL,
+                source TEXT DEFAULT 'direct',
+                dir_imputed INTEGER DEFAULT 0,
+                created_at INTEGER DEFAULT (strftime('%s', 'now')),
+                UNIQUE(station_id, timestamp)
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_station_readings ON station_readings(station_id, timestamp);")
 
-    # Safe column migration for existing database
-    cursor.execute("PRAGMA table_info(station_readings);")
-    existing_cols = [row[1] for row in cursor.fetchall()]
-    if "humidity" not in existing_cols:
-        try:
-            cursor.execute("ALTER TABLE station_readings ADD COLUMN humidity REAL;")
-        except Exception:
-            pass
-    if "source" not in existing_cols:
-        try:
-            cursor.execute("ALTER TABLE station_readings ADD COLUMN source TEXT DEFAULT 'direct';")
-        except Exception:
-            pass
-    if "spot_id" not in existing_cols:
-        try:
-            cursor.execute("ALTER TABLE station_readings ADD COLUMN spot_id TEXT;")
-        except Exception:
-            pass
-    if "dir_imputed" not in existing_cols:
-        try:
-            cursor.execute("ALTER TABLE station_readings ADD COLUMN dir_imputed INTEGER DEFAULT 0;")
-        except Exception:
-            pass
-
-    # Water level history table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS water_level_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            date TEXT NOT NULL UNIQUE,
-            level_cm INTEGER NOT NULL,
-            level_m REAL NOT NULL,
-            delta_24h_cm INTEGER,
-            source TEXT DEFAULT 'Канал имени Москвы (AllRivers)',
-            created_at INTEGER DEFAULT (strftime('%s', 'now'))
-        );
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_water_level_date ON water_level_history(date DESC);")
-
-    # Forecast snapshots
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS forecast_snapshots (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            spot_id TEXT NOT NULL,
-            fetch_time INTEGER NOT NULL,
-            target_time TEXT NOT NULL,
-            model TEXT NOT NULL,
-            wind_speed REAL NOT NULL,
-            wind_gust REAL,
-            wind_dir REAL NOT NULL,
-            temperature REAL,
-            precipitation REAL DEFAULT 0.0,
-            weather_code INTEGER DEFAULT 0,
-            UNIQUE(spot_id, fetch_time, target_time, model)
-        );
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_forecast ON forecast_snapshots(spot_id, target_time);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_lookup ON forecast_snapshots(spot_id, fetch_time DESC);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_target ON forecast_snapshots(spot_id, target_time);")
-
-    # Safe column migration for forecast_snapshots
-    cursor.execute("PRAGMA table_info(forecast_snapshots);")
-    existing_snap_cols = [row[1] for row in cursor.fetchall()]
-    if "precipitation" not in existing_snap_cols:
-        try:
-            cursor.execute("ALTER TABLE forecast_snapshots ADD COLUMN precipitation REAL DEFAULT 0.0;")
-        except Exception:
-            pass
-    if "weather_code" not in existing_snap_cols:
-        try:
-            cursor.execute("ALTER TABLE forecast_snapshots ADD COLUMN weather_code INTEGER DEFAULT 0;")
-        except Exception:
-            pass
-
-    # Model accuracy tracking
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS model_accuracy (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            spot_id TEXT NOT NULL,
-            date TEXT NOT NULL,
-            model TEXT NOT NULL,
-            mae_speed REAL,
-            rmse_speed REAL,
-            samples_count INTEGER,
-            created_at INTEGER DEFAULT (strftime('%s', 'now')),
-            UNIQUE(spot_id, date, model)
-        );
-    """)
-
-    # Alert deduplication log
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS alert_log (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            spot_id TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            sent_at INTEGER NOT NULL,
-            key TEXT NOT NULL,
-            UNIQUE(spot_id, kind, key)
-        );
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_alert_log ON alert_log(spot_id, kind, sent_at DESC);")
-
-    # Subscriptions table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS subscriptions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            peer_id INTEGER NOT NULL,
-            spot_id TEXT NOT NULL,
-            threshold REAL NOT NULL DEFAULT 6.8,
-            created_at INTEGER DEFAULT (strftime('%s', 'now')),
-            UNIQUE(peer_id, spot_id)
-        );
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_peer ON subscriptions(peer_id);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_spot ON subscriptions(spot_id);")
-
-    # Forecast verification tracking table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS forecast_verif (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            spot_id TEXT NOT NULL,
-            model TEXT NOT NULL,
-            issued_at INTEGER NOT NULL,
-            target_time TEXT NOT NULL,
-            lead_h INTEGER NOT NULL,
-            wind_speed REAL NOT NULL,
-            wind_gust REAL,
-            wind_dir REAL NOT NULL,
-            created_at INTEGER DEFAULT (strftime('%s', 'now')),
-            UNIQUE(spot_id, model, issued_at, target_time)
-        );
-    """)
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_lookup ON forecast_verif(spot_id, target_time);")
-    cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_issued ON forecast_verif(issued_at);")
-
-    # One-time migration from subscribed_chats.json if table is empty
-    cursor.execute("SELECT COUNT(*) as cnt FROM subscriptions;")
-    row = cursor.fetchone()
-    if row and row[0] == 0:
-        json_file = BASE_DIR / "subscribed_chats.json"
-        if json_file.exists():
+        # Safe column migration for existing database
+        cursor.execute("PRAGMA table_info(station_readings);")
+        existing_cols = [row[1] for row in cursor.fetchall()]
+        if "humidity" not in existing_cols:
             try:
-                with open(json_file, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                if isinstance(data, list):
-                    for pid in data:
-                        cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (int(pid), "polyana", 6.8))
-                elif isinstance(data, dict):
-                    for pid_str, uentry in data.items():
-                        try:
-                            pid = int(pid_str)
-                        except ValueError:
-                            continue
-                        user_subs = uentry.get("subscriptions", []) if isinstance(uentry, dict) else []
-                        if not user_subs:
-                            cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (pid, "polyana", 6.8))
-                        for us in user_subs:
-                            s_id = us.get("spot_id", "polyana")
-                            th = float(us.get("threshold", 6.8))
-                            cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (pid, s_id, th))
-            except Exception as e:
-                logger.error(f"Error migrating subscribed_chats.json to DB: {e}")
+                cursor.execute("ALTER TABLE station_readings ADD COLUMN humidity REAL;")
+            except Exception:
+                pass
+        if "source" not in existing_cols:
+            try:
+                cursor.execute("ALTER TABLE station_readings ADD COLUMN source TEXT DEFAULT 'direct';")
+            except Exception:
+                pass
+        if "spot_id" not in existing_cols:
+            try:
+                cursor.execute("ALTER TABLE station_readings ADD COLUMN spot_id TEXT;")
+            except Exception:
+                pass
+        if "dir_imputed" not in existing_cols:
+            try:
+                cursor.execute("ALTER TABLE station_readings ADD COLUMN dir_imputed INTEGER DEFAULT 0;")
+            except Exception:
+                pass
 
-    conn.commit()
-    conn.close()
+        # Water level history table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS water_level_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL UNIQUE,
+                level_cm INTEGER NOT NULL,
+                level_m REAL NOT NULL,
+                delta_24h_cm INTEGER,
+                source TEXT DEFAULT 'Канал имени Москвы (AllRivers)',
+                created_at INTEGER DEFAULT (strftime('%s', 'now'))
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_water_level_date ON water_level_history(date DESC);")
 
-from config import DB_PATH, get_spot_by_id, load_spots
-import logging
+        # Forecast snapshots
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS forecast_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spot_id TEXT NOT NULL,
+                fetch_time INTEGER NOT NULL,
+                target_time TEXT NOT NULL,
+                model TEXT NOT NULL,
+                wind_speed REAL NOT NULL,
+                wind_gust REAL,
+                wind_dir REAL NOT NULL,
+                temperature REAL,
+                precipitation REAL DEFAULT 0.0,
+                weather_code INTEGER DEFAULT 0,
+                UNIQUE(spot_id, fetch_time, target_time, model)
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_forecast ON forecast_snapshots(spot_id, target_time);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_lookup ON forecast_snapshots(spot_id, fetch_time DESC);")
+        cursor.execute("DROP INDEX IF EXISTS idx_snapshots_target;")
 
-logger = logging.getLogger("db")
+        # Safe column migration for forecast_snapshots
+        cursor.execute("PRAGMA table_info(forecast_snapshots);")
+        existing_snap_cols = [row[1] for row in cursor.fetchall()]
+        if "precipitation" not in existing_snap_cols:
+            try:
+                cursor.execute("ALTER TABLE forecast_snapshots ADD COLUMN precipitation REAL DEFAULT 0.0;")
+            except Exception:
+                pass
+        if "weather_code" not in existing_snap_cols:
+            try:
+                cursor.execute("ALTER TABLE forecast_snapshots ADD COLUMN weather_code INTEGER DEFAULT 0;")
+            except Exception:
+                pass
+
+        # Model accuracy tracking
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS model_accuracy (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spot_id TEXT NOT NULL,
+                date TEXT NOT NULL,
+                model TEXT NOT NULL,
+                mae_speed REAL,
+                rmse_speed REAL,
+                samples_count INTEGER,
+                created_at INTEGER DEFAULT (strftime('%s', 'now')),
+                UNIQUE(spot_id, date, model)
+            );
+        """)
+
+        # Alert deduplication log
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS alert_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spot_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                sent_at INTEGER NOT NULL,
+                key TEXT NOT NULL,
+                UNIQUE(spot_id, kind, key)
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_alert_log ON alert_log(spot_id, kind, sent_at DESC);")
+
+        # Subscriptions table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                peer_id INTEGER NOT NULL,
+                spot_id TEXT NOT NULL,
+                threshold REAL NOT NULL DEFAULT 6.8,
+                created_at INTEGER DEFAULT (strftime('%s', 'now')),
+                UNIQUE(peer_id, spot_id)
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_peer ON subscriptions(peer_id);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_subscriptions_spot ON subscriptions(spot_id);")
+
+        # Forecast verification tracking table
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS forecast_verif (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                spot_id TEXT NOT NULL,
+                model TEXT NOT NULL,
+                issued_at INTEGER NOT NULL,
+                target_time TEXT NOT NULL,
+                lead_h INTEGER NOT NULL,
+                wind_speed REAL NOT NULL,
+                wind_gust REAL,
+                wind_dir REAL NOT NULL,
+                created_at INTEGER DEFAULT (strftime('%s', 'now')),
+                UNIQUE(spot_id, model, issued_at, target_time)
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_lookup ON forecast_verif(spot_id, target_time);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_issued ON forecast_verif(issued_at);")
+
+        # One-time migration from subscribed_chats.json if table is empty
+        cursor.execute("SELECT COUNT(*) as cnt FROM subscriptions;")
+        row = cursor.fetchone()
+        if row and row[0] == 0:
+            json_file = BASE_DIR / "subscribed_chats.json"
+            if json_file.exists():
+                try:
+                    with open(json_file, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    if isinstance(data, list):
+                        for pid in data:
+                            cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (int(pid), "polyana", 6.8))
+                    elif isinstance(data, dict):
+                        for pid_str, uentry in data.items():
+                            try:
+                                pid = int(pid_str)
+                            except ValueError:
+                                continue
+                            user_subs = uentry.get("subscriptions", []) if isinstance(uentry, dict) else []
+                            if not user_subs:
+                                cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (pid, "polyana", 6.8))
+                            for us in user_subs:
+                                s_id = us.get("spot_id", "polyana")
+                                th = float(us.get("threshold", 6.8))
+                                cursor.execute("INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold) VALUES (?, ?, ?)", (pid, s_id, th))
+                except Exception as e:
+                    logger.error(f"Error migrating subscribed_chats.json to DB: {e}")
+
+        conn.commit()
 
 def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]], spot_id: Optional[str] = None, source: Optional[str] = None) -> int:
     """Insert batch of station readings, ignoring duplicates."""
@@ -221,60 +219,59 @@ def save_station_readings_batch(station_id: str, readings: List[Dict[str, Any]],
     if not spot_id:
         spot_id = station_id
 
-    conn = get_connection()
-    cursor = conn.cursor()
-    inserted = 0
-    for r in readings:
-        try:
-            w_avg = float(r["wind_avg"])
-            w_max = float(r["wind_max"])
-            w_min = float(r["wind_min"]) if r.get("wind_min") is not None else None
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        inserted = 0
+        for r in readings:
+            try:
+                w_avg = float(r["wind_avg"])
+                w_max = float(r["wind_max"])
+                w_min = float(r["wind_min"]) if r.get("wind_min") is not None else None
 
-            # Physical sanity checks: inland water cannot have impossible values
-            if w_avg < 0.0 or w_avg > 25.0:
-                logger.warning(f"Rejecting abnormal reading for {station_id}: wind_avg={w_avg} (out of 0-25 m/s range)")
-                continue
-            if w_max < 0.0 or w_max > 35.0:
-                logger.warning(f"Rejecting abnormal reading for {station_id}: wind_max={w_max} (out of 0-35 m/s range)")
-                continue
-            if w_avg > (w_max + 0.1):
-                logger.warning(f"Rejecting impossible reading for {station_id}: wind_avg={w_avg} > wind_max={w_max}")
-                continue
-            if w_min is not None and w_avg < (w_min - 0.2):
-                logger.warning(f"Rejecting impossible reading for {station_id}: wind_avg={w_avg} < wind_min={w_min}")
-                continue
+                # Physical sanity checks: inland water cannot have impossible values
+                if w_avg < 0.0 or w_avg > 25.0:
+                    logger.warning(f"Rejecting abnormal reading for {station_id}: wind_avg={w_avg} (out of 0-25 m/s range)")
+                    continue
+                if w_max < 0.0 or w_max > 35.0:
+                    logger.warning(f"Rejecting abnormal reading for {station_id}: wind_max={w_max} (out of 0-35 m/s range)")
+                    continue
+                if w_avg > (w_max + 0.1):
+                    logger.warning(f"Rejecting impossible reading for {station_id}: wind_avg={w_avg} > wind_max={w_max}")
+                    continue
+                if w_min is not None and w_avg < (w_min - 0.2):
+                    logger.warning(f"Rejecting impossible reading for {station_id}: wind_avg={w_avg} < wind_min={w_min}")
+                    continue
 
-            rec_source = r.get("source") or source or "direct"
-            dir_imp = int(r.get("dir_imputed", 0))
-            if r.get("wind_dir") is None and dir_imp == 0:
-                dir_imp = 2
-            w_dir_val = float(r["wind_dir"]) if r.get("wind_dir") is not None else 0.0
+                rec_source = r.get("source") or source or "direct"
+                dir_imp = int(r.get("dir_imputed", 0))
+                if r.get("wind_dir") is None and dir_imp == 0:
+                    dir_imp = 2
+                w_dir_val = float(r["wind_dir"]) if r.get("wind_dir") is not None else 0.0
 
-            cursor.execute("""
-                INSERT OR IGNORE INTO station_readings 
-                (spot_id, station_id, timestamp, wind_min, wind_avg, wind_max, wind_dir, temperature, humidity, source, dir_imputed)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                spot_id,
-                station_id,
-                int(r["timestamp"]),
-                w_min,
-                w_avg,
-                w_max,
-                w_dir_val,
-                float(r["temperature"]) if r.get("temperature") is not None else None,
-                float(r["humidity"]) if r.get("humidity") is not None else None,
-                rec_source,
-                dir_imp
-            ))
-            if cursor.rowcount > 0:
-                inserted += 1
-        except Exception as e:
-            logger.error(f"Error inserting station reading: {e}")
-            continue
-    conn.commit()
-    conn.close()
-    return inserted
+                cursor.execute("""
+                    INSERT OR IGNORE INTO station_readings 
+                    (spot_id, station_id, timestamp, wind_min, wind_avg, wind_max, wind_dir, temperature, humidity, source, dir_imputed)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    spot_id,
+                    station_id,
+                    int(r["timestamp"]),
+                    w_min,
+                    w_avg,
+                    w_max,
+                    w_dir_val,
+                    float(r["temperature"]) if r.get("temperature") is not None else None,
+                    float(r["humidity"]) if r.get("humidity") is not None else None,
+                    rec_source,
+                    dir_imp
+                ))
+                if cursor.rowcount > 0:
+                    inserted += 1
+            except Exception as e:
+                logger.error(f"Error inserting station reading: {e}")
+                continue
+        conn.commit()
+        return inserted
 
 def get_latest_station_reading(spot_id: str) -> Optional[Dict[str, Any]]:
     spot = get_spot_by_id(spot_id)
@@ -283,16 +280,15 @@ def get_latest_station_reading(spot_id: str) -> Optional[Dict[str, Any]]:
     station_id = spot.get("station_id")
     if not station_id:
         return None
-        
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT * FROM station_readings 
-        WHERE station_id = ? 
-        ORDER BY timestamp DESC LIMIT 1
-    """, (station_id,))
-    row = cursor.fetchone()
-    conn.close()
+
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM station_readings 
+            WHERE station_id = ? 
+            ORDER BY timestamp DESC LIMIT 1
+        """, (station_id,))
+        row = cursor.fetchone()
     if row:
         res = dict(row)
         now_ts = int(time.time())
@@ -314,61 +310,56 @@ def get_station_history(spot_id: str, hours: int = 24) -> List[Dict[str, Any]]:
         return []
 
     cutoff_ts = int(time.time()) - (hours * 3600)
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("""
-        SELECT * FROM station_readings 
-        WHERE station_id = ? AND timestamp >= ?
-        ORDER BY timestamp ASC
-    """, (station_id, cutoff_ts))
-    rows = [dict(r) for r in cursor.fetchall()]
-    conn.close()
-    return rows
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            SELECT * FROM station_readings 
+            WHERE station_id = ? AND timestamp >= ?
+            ORDER BY timestamp ASC
+        """, (station_id, cutoff_ts))
+        return [dict(r) for r in cursor.fetchall()]
 
 def get_max_station_timestamp(station_id: str) -> int:
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT MAX(timestamp) FROM station_readings WHERE station_id = ?", (station_id,))
-    res = cursor.fetchone()
-    conn.close()
-    if res and res[0]:
-        return int(res[0])
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT MAX(timestamp) FROM station_readings WHERE station_id = ?", (station_id,))
+        res = cursor.fetchone()
+        if res and res[0]:
+            return int(res[0])
     return 0
 
 def get_latest_forecast_fetch_time() -> int:
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT MAX(fetch_time) FROM forecast_snapshots")
-    res = cursor.fetchone()
-    conn.close()
-    if res and res[0]:
-        return int(res[0])
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT MAX(fetch_time) FROM forecast_snapshots")
+        res = cursor.fetchone()
+        if res and res[0]:
+            return int(res[0])
     return 0
 
 def save_forecasts(spot_id: str, fetch_time: int, forecasts: List[Dict[str, Any]]):
-    conn = get_connection()
-    cursor = conn.cursor()
-    for f in forecasts:
-        cursor.execute("""
-            INSERT OR REPLACE INTO forecast_snapshots
-            (spot_id, fetch_time, target_time, model, wind_speed, wind_gust, wind_dir, temperature, precipitation, weather_code)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            spot_id,
-            fetch_time,
-            f["target_time"],
-            f["model"],
-            f["wind_speed"],
-            f.get("wind_gust"),
-            f["wind_dir"],
-            f.get("temperature"),
-            f.get("precipitation", 0.0),
-            f.get("weather_code", 0)
-        ))
-    # Retain latest successful forecast snapshot fetch per spot for fallback
-    cursor.execute("DELETE FROM forecast_snapshots WHERE spot_id = ? AND fetch_time < ?", (spot_id, fetch_time))
-    conn.commit()
-    conn.close()
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        for f in forecasts:
+            cursor.execute("""
+                INSERT OR REPLACE INTO forecast_snapshots
+                (spot_id, fetch_time, target_time, model, wind_speed, wind_gust, wind_dir, temperature, precipitation, weather_code)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                spot_id,
+                fetch_time,
+                f["target_time"],
+                f["model"],
+                f["wind_speed"],
+                f.get("wind_gust"),
+                f["wind_dir"],
+                f.get("temperature"),
+                f.get("precipitation", 0.0),
+                f.get("weather_code", 0)
+            ))
+        # Retain latest successful forecast snapshot fetch per spot for fallback
+        cursor.execute("DELETE FROM forecast_snapshots WHERE spot_id = ? AND fetch_time < ?", (spot_id, fetch_time))
+        conn.commit()
 
 def save_forecast_verification(spot_id: str, issued_at: int, rows: List[Dict[str, Any]], force: bool = False):
     """
@@ -379,100 +370,94 @@ def save_forecast_verification(spot_id: str, issued_at: int, rows: List[Dict[str
     if not force and msk_dt.hour not in (0, 6, 12, 18):
         return
 
-    conn = get_connection()
-    cursor = conn.cursor()
-    for r in rows:
-        try:
-            t_target = r["target_time"]
-            target_dt = datetime.datetime.fromisoformat(t_target)
-            lead_h = int(round((target_dt - msk_dt).total_seconds() / 3600.0))
-            if not (0 < lead_h <= 48):
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        for r in rows:
+            try:
+                t_target = r["target_time"]
+                target_dt = datetime.datetime.fromisoformat(t_target)
+                lead_h = int(round((target_dt - msk_dt).total_seconds() / 3600.0))
+                if not (0 < lead_h <= 48):
+                    continue
+                cursor.execute("""
+                    INSERT OR IGNORE INTO forecast_verif
+                    (spot_id, model, issued_at, target_time, lead_h, wind_speed, wind_gust, wind_dir)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    spot_id,
+                    r["model"],
+                    issued_at,
+                    t_target,
+                    lead_h,
+                    float(r["wind_speed"]),
+                    float(r["wind_gust"]) if r.get("wind_gust") is not None else None,
+                    float(r["wind_dir"])
+                ))
+            except Exception:
                 continue
-            cursor.execute("""
-                INSERT OR IGNORE INTO forecast_verif
-                (spot_id, model, issued_at, target_time, lead_h, wind_speed, wind_gust, wind_dir)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                spot_id,
-                r["model"],
-                issued_at,
-                t_target,
-                lead_h,
-                float(r["wind_speed"]),
-                float(r["wind_gust"]) if r.get("wind_gust") is not None else None,
-                float(r["wind_dir"])
-            ))
-        except Exception:
-            continue
-    conn.commit()
-    conn.close()
+        conn.commit()
 
 def purge_old_data(days_forecast: int = 1, days_readings: int = 60, days_verif: int = 30) -> tuple:
     """Periodic maintenance: removes stale forecast snapshots, old verif runs (>30d), and old readings."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        now_ts = int(time.time())
-        f_cutoff = now_ts - (days_forecast * 86400)
-        r_cutoff = now_ts - (days_readings * 86400)
-        v_cutoff = now_ts - (days_verif * 86400)
-        cursor.execute("""
-            DELETE FROM forecast_snapshots
-            WHERE fetch_time < ? AND id NOT IN (
-                SELECT fs1.id FROM forecast_snapshots fs1
-                WHERE fs1.fetch_time = (
-                    SELECT MAX(fs2.fetch_time) FROM forecast_snapshots fs2 WHERE fs2.spot_id = fs1.spot_id
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            now_ts = int(time.time())
+            f_cutoff = now_ts - (days_forecast * 86400)
+            r_cutoff = now_ts - (days_readings * 86400)
+            v_cutoff = now_ts - (days_verif * 86400)
+            cursor.execute("""
+                DELETE FROM forecast_snapshots
+                WHERE fetch_time < ? AND id NOT IN (
+                    SELECT fs1.id FROM forecast_snapshots fs1
+                    WHERE fs1.fetch_time = (
+                        SELECT MAX(fs2.fetch_time) FROM forecast_snapshots fs2 WHERE fs2.spot_id = fs1.spot_id
+                    )
                 )
-            )
-        """, (f_cutoff,))
-        del_f = cursor.rowcount
-        cursor.execute("DELETE FROM station_readings WHERE timestamp < ?", (r_cutoff,))
-        del_r = cursor.rowcount
-        cursor.execute("DELETE FROM forecast_verif WHERE issued_at < ?", (v_cutoff,))
-        del_v = cursor.rowcount
-        conn.commit()
-        conn.close()
-        logger.info(f"Database maintenance: purged {del_f} forecast snapshots, {del_v} verif rows, and {del_r} old station readings.")
-        return del_f, del_r
+            """, (f_cutoff,))
+            del_f = cursor.rowcount
+            cursor.execute("DELETE FROM station_readings WHERE timestamp < ?", (r_cutoff,))
+            del_r = cursor.rowcount
+            cursor.execute("DELETE FROM forecast_verif WHERE issued_at < ?", (v_cutoff,))
+            del_v = cursor.rowcount
+            conn.commit()
+            logger.info(f"Database maintenance: purged {del_f} forecast snapshots, {del_v} verif rows, and {del_r} old station readings.")
+            return del_f, del_r
     except Exception as e:
         logger.error(f"Database purge error: {e}")
         return 0, 0
 
 def get_latest_forecast_snapshots(spot_id: str) -> List[Dict[str, Any]]:
-    conn = get_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT MAX(fetch_time) FROM forecast_snapshots WHERE spot_id = ?", (spot_id,))
-    row = cursor.fetchone()
-    if not row or not row[0]:
-        conn.close()
-        return []
-    latest_fetch = row[0]
-    cursor.execute("""
-        SELECT * FROM forecast_snapshots 
-        WHERE spot_id = ? AND fetch_time = ?
-        ORDER BY target_time ASC, model ASC
-    """, (spot_id, latest_fetch))
-    results = [dict(r) for r in cursor.fetchall()]
-    conn.close()
-    return results
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT MAX(fetch_time) FROM forecast_snapshots WHERE spot_id = ?", (spot_id,))
+        row = cursor.fetchone()
+        if not row or not row[0]:
+            return []
+        latest_fetch = row[0]
+        cursor.execute("""
+            SELECT * FROM forecast_snapshots 
+            WHERE spot_id = ? AND fetch_time = ?
+            ORDER BY target_time ASC, model ASC
+        """, (spot_id, latest_fetch))
+        return [dict(r) for r in cursor.fetchall()]
 
 def save_water_level(date_str: str, level_cm: int, level_m: float, delta_24h_cm: Optional[int], source: str = "Канал имени Москвы (AllRivers)") -> bool:
     """Save or update daily water level measurement."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("""
-            INSERT INTO water_level_history (date, level_cm, level_m, delta_24h_cm, source)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(date) DO UPDATE SET
-                level_cm=excluded.level_cm,
-                level_m=excluded.level_m,
-                delta_24h_cm=excluded.delta_24h_cm,
-                source=excluded.source
-        """, (date_str, level_cm, level_m, delta_24h_cm, source))
-        conn.commit()
-        conn.close()
-        return True
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO water_level_history (date, level_cm, level_m, delta_24h_cm, source)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(date) DO UPDATE SET
+                    level_cm=excluded.level_cm,
+                    level_m=excluded.level_m,
+                    delta_24h_cm=excluded.delta_24h_cm,
+                    source=excluded.source
+            """, (date_str, level_cm, level_m, delta_24h_cm, source))
+            conn.commit()
+            return True
     except Exception as e:
         logger.error(f"Error saving water level: {e}")
         return False
@@ -480,12 +465,11 @@ def save_water_level(date_str: str, level_cm: int, level_m: float, delta_24h_cm:
 def get_latest_water_level() -> Optional[Dict[str, Any]]:
     """Get the most recent recorded water level."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM water_level_history ORDER BY date DESC LIMIT 1")
-        row = cursor.fetchone()
-        conn.close()
-        return dict(row) if row else None
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM water_level_history ORDER BY date DESC LIMIT 1")
+            row = cursor.fetchone()
+            return dict(row) if row else None
     except Exception as e:
         logger.error(f"Error getting latest water level: {e}")
         return None
@@ -493,15 +477,14 @@ def get_latest_water_level() -> Optional[Dict[str, Any]]:
 def get_water_level_history(days: int = 60) -> List[Dict[str, Any]]:
     """Get water level history ordered chronologically."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT * FROM water_level_history ORDER BY date DESC LIMIT ?", (days,))
-        rows = cursor.fetchall()
-        conn.close()
-        # Return in ascending order for charting/deltas
-        results = [dict(r) for r in rows]
-        results.reverse()
-        return results
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT * FROM water_level_history ORDER BY date DESC LIMIT ?", (days,))
+            rows = cursor.fetchall()
+            # Return in ascending order for charting/deltas
+            results = [dict(r) for r in rows]
+            results.reverse()
+            return results
     except Exception as e:
         logger.error(f"Error getting water level history: {e}")
         return []
@@ -509,13 +492,12 @@ def get_water_level_history(days: int = 60) -> List[Dict[str, Any]]:
 def get_last_alert_time(spot_id: str, kind: str) -> int:
     """Returns timestamp of latest sent alert of given kind for a spot, or 0."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT MAX(sent_at) as max_sent FROM alert_log WHERE spot_id = ? AND kind = ?", (spot_id, kind))
-        row = cursor.fetchone()
-        conn.close()
-        if row and row["max_sent"] is not None:
-            return int(row["max_sent"])
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT MAX(sent_at) as max_sent FROM alert_log WHERE spot_id = ? AND kind = ?", (spot_id, kind))
+            row = cursor.fetchone()
+            if row and row["max_sent"] is not None:
+                return int(row["max_sent"])
     except Exception as e:
         logger.error(f"Error querying last alert time: {e}")
     return 0
@@ -523,12 +505,11 @@ def get_last_alert_time(spot_id: str, kind: str) -> int:
 def has_alert(spot_id: str, kind: str, key: str) -> bool:
     """Checks whether an alert with given key was already recorded."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT 1 FROM alert_log WHERE spot_id = ? AND kind = ? AND key = ? LIMIT 1", (spot_id, kind, key))
-        row = cursor.fetchone()
-        conn.close()
-        return row is not None
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT 1 FROM alert_log WHERE spot_id = ? AND kind = ? AND key = ? LIMIT 1", (spot_id, kind, key))
+            row = cursor.fetchone()
+            return row is not None
     except Exception as e:
         logger.error(f"Error checking alert existence: {e}")
         return False
@@ -541,16 +522,14 @@ def record_alert(spot_id: str, kind: str, key: str, sent_at: Optional[int] = Non
     if sent_at is None:
         sent_at = int(time.time())
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("""
-            INSERT OR IGNORE INTO alert_log (spot_id, kind, sent_at, key)
-            VALUES (?, ?, ?, ?)
-        """, (spot_id, kind, int(sent_at), str(key)))
-        conn.commit()
-        inserted = cursor.rowcount > 0
-        conn.close()
-        return inserted
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT OR IGNORE INTO alert_log (spot_id, kind, sent_at, key)
+                VALUES (?, ?, ?, ?)
+            """, (spot_id, kind, int(sent_at), str(key)))
+            conn.commit()
+            return cursor.rowcount > 0
     except Exception as e:
         logger.error(f"Error recording alert: {e}")
         return False
@@ -560,12 +539,11 @@ def record_alert(spot_id: str, kind: str, key: str, sent_at: Optional[int] = Non
 def get_user_subscriptions(peer_id: int) -> List[Dict[str, Any]]:
     """Returns list of active subscriptions for peer_id."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT spot_id, threshold FROM subscriptions WHERE peer_id = ? ORDER BY id ASC", (peer_id,))
-        rows = cursor.fetchall()
-        conn.close()
-        return [{"spot_id": r["spot_id"], "threshold": float(r["threshold"])} for r in rows]
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT spot_id, threshold FROM subscriptions WHERE peer_id = ? ORDER BY id ASC", (peer_id,))
+            rows = cursor.fetchall()
+            return [{"spot_id": r["spot_id"], "threshold": float(r["threshold"])} for r in rows]
     except Exception as e:
         logger.error(f"Error querying user subscriptions: {e}")
         return []
@@ -573,50 +551,47 @@ def get_user_subscriptions(peer_id: int) -> List[Dict[str, Any]]:
 def add_user_subscription(peer_id: int, spot_id: str, threshold: float = 6.8):
     """Adds or updates a subscription for a given peer_id and spot_id."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("""
-            INSERT INTO subscriptions (peer_id, spot_id, threshold)
-            VALUES (?, ?, ?)
-            ON CONFLICT(peer_id, spot_id) DO UPDATE SET threshold=excluded.threshold
-        """, (peer_id, spot_id, round(float(threshold), 1)))
-        conn.commit()
-        conn.close()
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT INTO subscriptions (peer_id, spot_id, threshold)
+                VALUES (?, ?, ?)
+                ON CONFLICT(peer_id, spot_id) DO UPDATE SET threshold=excluded.threshold
+            """, (peer_id, spot_id, round(float(threshold), 1)))
+            conn.commit()
     except Exception as e:
         logger.error(f"Error adding user subscription: {e}")
 
 def remove_user_subscription(peer_id: int, spot_id: Optional[str] = None):
     """Removes subscription(s) for a peer_id."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        if spot_id is None:
-            cursor.execute("DELETE FROM subscriptions WHERE peer_id = ?", (peer_id,))
-        else:
-            cursor.execute("DELETE FROM subscriptions WHERE peer_id = ? AND spot_id = ?", (peer_id, spot_id))
-        conn.commit()
-        conn.close()
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            if spot_id is None:
+                cursor.execute("DELETE FROM subscriptions WHERE peer_id = ?", (peer_id,))
+            else:
+                cursor.execute("DELETE FROM subscriptions WHERE peer_id = ? AND spot_id = ?", (peer_id, spot_id))
+            conn.commit()
     except Exception as e:
         logger.error(f"Error removing user subscription: {e}")
 
 def load_all_subscriptions() -> Dict[str, Any]:
     """Loads all subscriptions formatted as a nested dict matching legacy JSON shape."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT peer_id, spot_id, threshold FROM subscriptions ORDER BY id ASC")
-        rows = cursor.fetchall()
-        conn.close()
-        data = {}
-        for r in rows:
-            pid = str(r["peer_id"])
-            if pid not in data:
-                data[pid] = {"subscriptions": []}
-            data[pid]["subscriptions"].append({
-                "spot_id": r["spot_id"],
-                "threshold": float(r["threshold"])
-            })
-        return data
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT peer_id, spot_id, threshold FROM subscriptions ORDER BY id ASC")
+            rows = cursor.fetchall()
+            data = {}
+            for r in rows:
+                pid = str(r["peer_id"])
+                if pid not in data:
+                    data[pid] = {"subscriptions": []}
+                data[pid]["subscriptions"].append({
+                    "spot_id": r["spot_id"],
+                    "threshold": float(r["threshold"])
+                })
+            return data
     except Exception as e:
         logger.error(f"Error loading all subscriptions: {e}")
         return {}
@@ -624,33 +599,31 @@ def load_all_subscriptions() -> Dict[str, Any]:
 def save_all_subscriptions(data: Dict[str, Any]):
     """Batch updates all subscriptions in database from a dictionary."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM subscriptions")
-        for pid_str, uentry in data.items():
-            try:
-                pid = int(pid_str)
-            except ValueError:
-                continue
-            for us in uentry.get("subscriptions", []):
-                cursor.execute("""
-                    INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold)
-                    VALUES (?, ?, ?)
-                """, (pid, us.get("spot_id", "polyana"), round(float(us.get("threshold", 6.8)), 1)))
-        conn.commit()
-        conn.close()
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("DELETE FROM subscriptions")
+            for pid_str, uentry in data.items():
+                try:
+                    pid = int(pid_str)
+                except ValueError:
+                    continue
+                for us in uentry.get("subscriptions", []):
+                    cursor.execute("""
+                        INSERT OR IGNORE INTO subscriptions (peer_id, spot_id, threshold)
+                        VALUES (?, ?, ?)
+                    """, (pid, us.get("spot_id", "polyana"), round(float(us.get("threshold", 6.8)), 1)))
+            conn.commit()
     except Exception as e:
         logger.error(f"Error saving all subscriptions to DB: {e}")
 
 def get_subscribed_chats() -> List[int]:
     """Returns unique list of peer IDs with active subscriptions."""
     try:
-        conn = get_connection()
-        cursor = conn.cursor()
-        cursor.execute("SELECT DISTINCT peer_id FROM subscriptions")
-        rows = cursor.fetchall()
-        conn.close()
-        return [int(r["peer_id"]) for r in rows]
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("SELECT DISTINCT peer_id FROM subscriptions")
+            rows = cursor.fetchall()
+            return [int(r["peer_id"]) for r in rows]
     except Exception as e:
         logger.error(f"Error querying subscribed chats: {e}")
         return []

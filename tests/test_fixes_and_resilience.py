@@ -807,5 +807,22 @@ class TestFixesAndResilience(unittest.TestCase):
         check_conn.close()
         self.assertEqual(integrity, "ok")
 
+    def test_duplicate_index_removed_on_init_db(self):
+        """Verifies P3.5: init_db() drops duplicate idx_snapshots_target index while keeping idx_forecast."""
+        from db import init_db, get_connection
+
+        conn = get_connection()
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_target ON forecast_snapshots(spot_id, target_time);")
+        conn.commit()
+        conn.close()
+
+        init_db()
+
+        conn = get_connection()
+        idxs = [r[1] for r in conn.execute("PRAGMA index_list(forecast_snapshots)").fetchall()]
+        conn.close()
+        self.assertIn("idx_forecast", idxs)
+        self.assertNotIn("idx_snapshots_target", idxs)
+
 if __name__ == "__main__":
     unittest.main()

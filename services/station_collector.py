@@ -7,6 +7,7 @@ import re
 import datetime
 import subprocess
 import io
+from contextlib import closing
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 from PIL import Image
@@ -46,18 +47,17 @@ def fill_missing_direction(station_id: str, readings: List[Dict[str, Any]]):
 
     wdir = None
     try:
-        conn = get_connection()
-        c = conn.cursor()
-        # 1. Try calibrated airport METAR (ULWC)
-        c.execute("""
-            SELECT wind_dir FROM station_readings 
-            WHERE station_id = 'ULWC' AND wind_dir IS NOT NULL 
-            ORDER BY timestamp DESC LIMIT 1
-        """)
-        row = c.fetchone()
-        if row and row[0] is not None:
-            wdir = float(row[0])
-        conn.close()
+        with closing(get_connection()) as conn:
+            c = conn.cursor()
+            # 1. Try calibrated airport METAR (ULWC)
+            c.execute("""
+                SELECT wind_dir FROM station_readings 
+                WHERE station_id = 'ULWC' AND wind_dir IS NOT NULL 
+                ORDER BY timestamp DESC LIMIT 1
+            """)
+            row = c.fetchone()
+            if row and row[0] is not None:
+                wdir = float(row[0])
     except Exception as e:
         logger.warning(f"Error querying wind_dir for fallback: {e}")
 
