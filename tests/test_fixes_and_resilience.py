@@ -297,5 +297,44 @@ class TestFixesAndResilience(unittest.TestCase):
             self.assertEqual(row["spot_id"], "polyana")
             self.assertEqual(row["station_id"], "0340")
 
+    def test_live_spike_past_avg_slice(self):
+        """Verifies P1.3: past_avg correctly slices exactly 3 previous readings when history >= 4."""
+        from services.alert_service import check_live_wind_spike, LAST_LIVE_ALERTS
+        LAST_LIVE_ALERTS.clear()
+        spot_id = "polyana"
+        now_ts = int(time.time())
+
+        # Test case 1: history with 3 items should NOT trigger (len < 4)
+        mock_reading = {
+            "timestamp": now_ts,
+            "wind_avg": 6.5,
+            "wind_max": 9.0,
+            "wind_dir": 180.0
+        }
+        mock_history_3 = [
+            {"wind_avg": 4.0},
+            {"wind_avg": 4.0},
+            {"wind_avg": 6.5}
+        ]
+        with patch("services.alert_service.get_latest_station_reading", return_value=mock_reading), \
+             patch("services.alert_service.get_station_history", return_value=mock_history_3), \
+             patch("services.alert_service.broadcast_alert") as mock_broadcast:
+            check_live_wind_spike(spot_id)
+            mock_broadcast.assert_not_called()
+
+        # Test case 2: history with 4 items (3 previous: 3.0, 3.5, 4.0 -> avg 3.5 < 5.0, current 6.5 >= 5.5) -> triggers
+        mock_history_4 = [
+            {"wind_avg": 3.0},
+            {"wind_avg": 3.5},
+            {"wind_avg": 4.0},
+            {"wind_avg": 6.5}
+        ]
+        with patch("services.alert_service.get_latest_station_reading", return_value=mock_reading), \
+             patch("services.alert_service.get_station_history", return_value=mock_history_4), \
+             patch("services.alert_service.broadcast_alert") as mock_broadcast:
+            check_live_wind_spike(spot_id)
+            mock_broadcast.assert_called_once()
+            self.assertEqual(LAST_LIVE_ALERTS.get(spot_id), now_ts)
+
 if __name__ == "__main__":
     unittest.main()

@@ -52,8 +52,9 @@ def check_live_wind_spike(spot_id: str = "polyana"):
         return
 
     history = get_station_history(spot_id, hours=2)
-    if len(history) >= 3:
-        past_avg = sum(h["wind_avg"] for h in history[-4:-1]) / 3.0
+    if len(history) >= 4:
+        prev = history[-4:-1]
+        past_avg = sum(h["wind_avg"] for h in prev) / len(prev)
         if past_avg < 5.0 and avg_s >= 5.5:
             LAST_LIVE_ALERTS[spot_id] = now_ts
             compass = dir_to_compass(direction)
