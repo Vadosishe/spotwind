@@ -386,3 +386,88 @@ def generate_history_analysis_chart(spot_name: str, readings: List[Dict[str, Any
     return generate_1chip_station_chart(spot_name, readings, hours)
 
 
+def generate_ice_chart(spot_name: str, summary: Dict[str, Any]) -> bytes:
+    """
+    Renders 2-panel dark-theme chart for water cooling (T_w, T_air) and
+    effective ice thickness (h_eff_cm with min-max ensemble range) over -7d..+7d.
+    """
+    series = summary.get("series") or []
+    if not series:
+        fig, ax = plt.subplots(figsize=(12, 5.5), facecolor=BG_COLOR)
+        ax.set_facecolor(PANEL_COLOR)
+        ax.text(0.5, 0.5, f"Нет расчётных данных по льду для «{spot_name}»", color=TEXT_COLOR, ha="center", va="center", fontsize=12)
+        buf = io.BytesIO()
+        plt.savefig(buf, format="png", facecolor=BG_COLOR)
+        plt.close(fig)
+        buf.seek(0)
+        return buf.getvalue()
+
+    dates = [datetime.datetime.fromisoformat(p["time"]) for p in series]
+    tw_mid = [p["t_w_mid"] for p in series]
+    tw_min = [p["t_w_min"] for p in series]
+    tw_max = [p["t_w_max"] for p in series]
+    he_mid = [p["h_eff_mid_cm"] for p in series]
+    he_min = [p["h_eff_min_cm"] for p in series]
+    he_max = [p["h_eff_max_cm"] for p in series]
+    t_air = [p["t_air_mid"] if p.get("t_air_mid") is not None else np.nan for p in series]
+
+    now_dt = get_msk_now()
+
+    fig, (ax_temp, ax_ice) = plt.subplots(
+        2, 1,
+        figsize=(14, 8.2),
+        dpi=150,
+        facecolor=BG_COLOR,
+        sharex=True,
+        gridspec_kw={"height_ratios": [1.0, 1.3], "hspace": 0.14},
+    )
+
+    # 1. Top: T_w and T_air
+    ax_temp.set_facecolor(PANEL_COLOR)
+    ax_temp.fill_between(dates, tw_min, tw_max, color="#38bdf8", alpha=0.18, label="Разброс T воды")
+    ax_temp.plot(dates, tw_mid, color="#38bdf8", linewidth=2.2, label="Темп. воды T_w (°C)")
+    ax_temp.plot(dates, t_air, color="#cbd5e1", linewidth=1.2, linestyle="--", alpha=0.75, label="Темп. воздуха T_air (°C)")
+    ax_temp.axhline(0.0, color="#64748b", linestyle=":", linewidth=1.0)
+    ax_temp.axhline(4.0, color="#0ea5e9", linestyle=":", linewidth=0.9, alpha=0.5)
+    ax_temp.axvline(now_dt, color="#f59e0b", linestyle="--", linewidth=1.4, alpha=0.9)
+    ax_temp.set_ylabel("°C", color=TEXT_COLOR, fontsize=10, fontweight="bold")
+    ax_temp.grid(True, color=GRID_COLOR, linestyle=":", alpha=0.55)
+    ax_temp.tick_params(colors="#cbd5e1", labelsize=9)
+    ax_temp.legend(loc="upper right", fontsize=8.5, facecolor=BG_COLOR, edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR)
+
+    # 2. Bottom: h_eff_cm range + thresholds
+    ax_ice.set_facecolor(PANEL_COLOR)
+    ax_ice.fill_between(dates, he_min, he_max, color="#10b981", alpha=0.22, label="Диапазон моделей (мин–макс)")
+    ax_ice.plot(dates, he_mid, color="#10b981", linewidth=2.4, label="Эфф. толщина льда (см)")
+    ax_ice.axhline(7.0, color="#f59e0b", linestyle="--", linewidth=1.1, alpha=0.8)
+    ax_ice.text(dates[0], 7.3, "7 см · первый лёд", color="#f59e0b", fontsize=8.5, fontweight="bold")
+    ax_ice.axhline(15.0, color="#22c55e", linestyle="--", linewidth=1.2, alpha=0.85)
+    ax_ice.text(dates[0], 15.3, "15 см · сноукайт (при замере)", color="#22c55e", fontsize=8.5, fontweight="bold")
+    ax_ice.axvline(now_dt, color="#f59e0b", linestyle="--", linewidth=1.4, alpha=0.9)
+    y_top = max(20.0, (max(he_max) if he_max else 0.0) + 3.0)
+    ax_ice.set_ylim(0, y_top)
+    ax_ice.set_ylabel("Толщина (см)", color=TEXT_COLOR, fontsize=10, fontweight="bold")
+    ax_ice.grid(True, color=GRID_COLOR, linestyle=":", alpha=0.55)
+    ax_ice.xaxis.set_major_formatter(mdates.DateFormatter("%d.%m\n%H:%M"))
+    ax_ice.tick_params(colors="#cbd5e1", labelsize=9)
+    ax_ice.legend(loc="upper left", fontsize=8.5, facecolor=BG_COLOR, edgecolor=GRID_COLOR, labelcolor=TEXT_COLOR)
+
+    for ax in (ax_temp, ax_ice):
+        for spine in ax.spines.values():
+            spine.set_color(GRID_COLOR)
+
+    status_label = summary.get("status", {}).get("label", "")
+    fig.suptitle(f"{spot_name.upper()} · ЛЁД И ВОДА ({status_label})", color=TEXT_COLOR, fontsize=13, fontweight="bold", y=0.97)
+    disc = summary.get("disclaimer", "")
+    if disc:
+        plt.figtext(0.5, 0.015, disc, ha="center", va="bottom", fontsize=8, color=MUTED_COLOR)
+
+    plt.subplots_adjust(top=0.90, bottom=0.11, left=0.07, right=0.97)
+    buf = io.BytesIO()
+    plt.savefig(buf, format="png", facecolor=BG_COLOR)
+    plt.close(fig)
+    buf.seek(0)
+    return buf.getvalue()
+
+
+

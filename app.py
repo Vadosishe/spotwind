@@ -24,7 +24,7 @@ from services.chart_generator import generate_forecast_chart, generate_history_a
 from services.model_evaluator import evaluate_models_for_spot, record_all_daily_model_accuracy
 from services.gear_calculator import calculate_gear_sizes
 from services.vk_bot import start_vk_bot_thread, is_vk_bot_alive
-from services.alert_service import check_all_live_spikes, check_all_evening_forecasts
+from services.alert_service import check_all_live_spikes, check_all_evening_forecasts, check_all_ice_events
 from services.water_level_service import fetch_water_level_online, get_water_level_summary
 from services.ice_data import update_all_ice_spots, get_spot_ice_detail, get_all_ice_summaries, recompute_spot_ice
 
@@ -43,7 +43,8 @@ def poll_stations_and_check_alerts():
 def poll_ice_and_water():
     """Hourly background refresh and recomputation of water temperature and ice state."""
     try:
-        update_all_ice_spots(fetch_remote=True)
+        res = update_all_ice_spots(fetch_remote=True)
+        check_all_ice_events(res.get("summaries", {}))
     except Exception:
         logger.exception("Error during hourly ice update job")
 

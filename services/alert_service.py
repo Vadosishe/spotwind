@@ -3,7 +3,7 @@ import logging
 import sys
 import time
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 if str(BASE_DIR) not in sys.path:
@@ -15,11 +15,13 @@ from db import (
     get_station_history,
     get_last_alert_time,
     has_alert,
-    record_alert
+    record_alert,
+    get_ice_subscribers_for_event,
 )
 from services.forecast_service import update_spot_forecast, dir_to_compass
 from services.chart_generator import generate_forecast_chart
-from services.vk_bot import broadcast_alert
+from services.vk_bot import broadcast_alert, send_direct_messages
+from services.ice_service import DISCLAIMER_TEXT
 
 logger = logging.getLogger("alert_service")
 
@@ -146,3 +148,68 @@ def check_all_evening_forecasts():
     spots = load_spots()
     for s in spots:
         check_evening_tomorrow_forecast(s["id"])
+
+
+def _ice_season_key() -> str:
+    now_dt = get_msk_now()
+    y = now_dt.year
+    return f"{y}-{y + 1}" if now_dt.month >= 8 else f"{y - 1}-{y}"
+
+
+def check_spot_ice_events(spot_id: str, summary: dict):
+    """Dispatches deduplicated VK event notifications for <4 C water and expected freeze-up."""
+    if not summary:
+        return
+    cur = summary.get("current") or {}
+    f7 = summary.get("forecast_7d") or {}
+    spot_name = summary.get("spot_name", spot_id)
+    season_key = _ice_season_key()
+    now_ts = int(time.time())
+
+    # 1. Water cooled below 4 C
+    if cur.get("phase") == "A" and float(cur.get("t_w", 99.0)) <= 4.0:
+        peers = get_ice_subscribers_for_event(spot_id, "below4")
+        if peers and record_alert(spot_id, "ice_below4", season_key, now_ts):
+            f_hint = f" Ледостав по прогнозу ~{f7['freeze_date_range']}." if f7.get("freeze_date_range") else ""
+            msg = (
+                f"🥶 ОСТЫВАНИЕ ВОДЫ · {spot_name}\n\n"
+                f"Температура воды опустилась ниже 4 °C (сейчас ~{cur['t_w']:.1f} °C).{f_hint}\n\n"
+                f"⚠️ {DISCLAIMER_TEXT}"
+            )
+            send_direct_messages(peers, msg)
+
+    # 2. Freeze-up expected in 7-day forecast (or freeze-up just reached)
+    freeze_rng = f7.get("freeze_date_range")
+    if freeze_rng and cur.get("phase") in ("A", "shuga"):
+        peers = get_ice_subscribers_for_event(spot_id, "freeze")
+        if peers and record_alert(spot_id, "ice_freeze", season_key, now_ts):
+            msg = (
+                f"❄️ ОЖИДАЕТСЯ ЛЕДОСТАВ · {spot_name}\n\n"
+                f"По моделям переход в ледостав прогнозируется около {freeze_rng}.\n\n"
+                f"⚠️ {DISCLAIMER_TEXT}"
+            )
+            send_direct_messages(peers, msg)
+
+
+def check_all_ice_events(summaries: dict):
+    for spot_id, summary in (summaries or {}).items():
+        try:
+            check_spot_ice_events(spot_id, summary)
+        except Exception:
+            logger.exception(f"Error checking ice events for {spot_id}")
+
+
+def notify_ice_report_15cm(spot_id: str, spot_name: str, eff_cm: float, author_name: str, author_peer_id: int, report_key: Any):
+    peers = get_ice_subscribers_for_event(spot_id, "report15")
+    if not peers:
+        return
+    if not record_alert(spot_id, "ice_report15", str(report_key), int(time.time())):
+        return
+    msg = (
+        f"🟢 НОВЫЙ ЗАМЕР ≥ 15 СМ · {spot_name}\n\n"
+        f"Участник [id{author_peer_id}|{author_name}] сообщил об эффективной толщине льда {eff_cm:.1f} см.\n"
+        f"Детали: /лед {spot_name}\n\n"
+        f"⚠️ {DISCLAIMER_TEXT}"
+    )
+    send_direct_messages(peers, msg)
+

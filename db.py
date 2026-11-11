@@ -220,6 +220,18 @@ def init_db():
             );
         """)
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS ice_subscriptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                peer_id INTEGER NOT NULL,
+                spot_id TEXT NOT NULL,
+                event_type TEXT NOT NULL DEFAULT 'all',
+                created_at INTEGER DEFAULT (strftime('%s', 'now')),
+                UNIQUE(peer_id, spot_id, event_type)
+            );
+        """)
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_ice_sub_spot ON ice_subscriptions(spot_id, event_type);")
+
         # One-time migration from subscribed_chats.json if table is empty
         cursor.execute("SELECT COUNT(*) as cnt FROM subscriptions;")
         row = cursor.fetchone()
@@ -890,5 +902,65 @@ def get_station_temp_bias(spot_id: str, days: int = 7) -> Optional[Dict[str, Any
     except Exception as e:
         logger.error(f"Error computing station temperature bias for {spot_id}: {e}")
         return None
+
+
+def add_ice_subscription(peer_id: int, spot_id: str, event_type: str = "all"):
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                INSERT OR IGNORE INTO ice_subscriptions (peer_id, spot_id, event_type)
+                VALUES (?, ?, ?)
+            """, (int(peer_id), spot_id, event_type))
+            conn.commit()
+    except Exception as e:
+        logger.error(f"Error adding ice subscription: {e}")
+
+
+def remove_ice_subscription(peer_id: int, spot_id: Optional[str] = None, event_type: Optional[str] = None):
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            if spot_id is None:
+                cursor.execute("DELETE FROM ice_subscriptions WHERE peer_id = ?", (int(peer_id),))
+            elif event_type is None:
+                cursor.execute("DELETE FROM ice_subscriptions WHERE peer_id = ? AND spot_id = ?", (int(peer_id), spot_id))
+            else:
+                cursor.execute(
+                    "DELETE FROM ice_subscriptions WHERE peer_id = ? AND spot_id = ? AND event_type = ?",
+                    (int(peer_id), spot_id, event_type)
+                )
+            conn.commit()
+    except Exception as e:
+        logger.error(f"Error removing ice subscription: {e}")
+
+
+def get_user_ice_subscriptions(peer_id: int) -> List[Dict[str, Any]]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT spot_id, event_type FROM ice_subscriptions WHERE peer_id = ? ORDER BY id ASC",
+                (int(peer_id),)
+            )
+            return [{"spot_id": r["spot_id"], "event_type": r["event_type"]} for r in cursor.fetchall()]
+    except Exception as e:
+        logger.error(f"Error getting user ice subscriptions: {e}")
+        return []
+
+
+def get_ice_subscribers_for_event(spot_id: str, event_type: str) -> List[int]:
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute("""
+                SELECT DISTINCT peer_id FROM ice_subscriptions
+                WHERE spot_id = ? AND event_type IN ('all', ?)
+            """, (spot_id, event_type))
+            return [int(r["peer_id"]) for r in cursor.fetchall()]
+    except Exception as e:
+        logger.error(f"Error getting ice subscribers: {e}")
+        return []
+
 
 

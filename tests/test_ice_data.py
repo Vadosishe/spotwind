@@ -178,5 +178,137 @@ class TestIceDataPipeline(unittest.TestCase):
                 self.assertIn("ice_monitor", job_ids)
 
 
+class TestIceVkBotAndEvents(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_db()
+
+    def _clear_reports_and_subs(self):
+        conn = get_connection()
+        conn.execute("DELETE FROM ice_reports WHERE spot_id IN ('polyana', 'myaksa')")
+        conn.execute("DELETE FROM ice_subscriptions")
+        conn.execute("DELETE FROM alert_log WHERE kind LIKE 'ice_%'")
+        conn.commit()
+        conn.close()
+
+    def test_vk_bot_ice_commands_reports_rate_limit_and_disclaimer(self):
+        """Verifies Step 5: /лед, /лед <спот> + chart, /лед <см> белый снег + photo, /вода <C>, keywords, disclaimer."""
+        from unittest.mock import MagicMock
+        from services.vk_bot import handle_message
+        from services.ice_service import DISCLAIMER_TEXT
+
+        self._clear_reports_and_subs()
+
+        # Ensure polyana has cached inputs/state so /лед <спот> generates a PNG chart
+        conn = get_connection()
+        has_rows = conn.execute("SELECT COUNT(*) FROM ice_inputs WHERE spot_id='polyana'").fetchone()[0]
+        conn.close()
+        if has_rows == 0:
+            TestIceDataPipeline().test_fetch_parse_refresh_and_recompute_with_mocked_open_meteo()
+
+        mock_vk = MagicMock()
+        mock_vk.users.get.return_value = [{"first_name": "Иван", "last_name": "Кайтер"}]
+        mock_upload = MagicMock()
+        mock_upload.photo_messages.return_value = [{"owner_id": 1, "id": 99}]
+
+        # 1. /лед (overview of all water spots) -> includes disclaimer
+        ev_all = {"object": {"message": {"text": "/лед", "peer_id": 5001, "from_id": 5001}}}
+        handle_message(mock_vk, mock_upload, ev_all)
+        msg_all = mock_vk.messages.send.call_args.kwargs["message"]
+        self.assertIn("Поляна", msg_all)
+        self.assertIn(DISCLAIMER_TEXT, msg_all)
+
+        # 2. /лед 16 поляна белый 2 снег 3 + attached photo -> saves report, notifies author, disclaimer, blocks second report <1h
+        mock_vk.reset_mock()
+        ev_rep = {
+            "object": {
+                "message": {
+                    "text": "/лед 16 поляна белый 2 снег 3",
+                    "peer_id": 5001,
+                    "from_id": 5001,
+                    "attachments": [{"type": "photo", "photo": {"sizes": [{"width": 800, "height": 600, "url": "https://vk.com/photo_16.jpg"}]}}],
+                }
+            }
+        }
+        handle_message(mock_vk, mock_upload, ev_rep)
+        msg_rep = mock_vk.messages.send.call_args.kwargs["message"]
+        self.assertIn("Иван Кайтер", msg_rep)
+        self.assertIn("фото", msg_rep.lower())
+        self.assertIn(DISCLAIMER_TEXT, msg_rep)
+
+        # Rate limit check: immediate second report for same user & spot must be rejected
+        mock_vk.reset_mock()
+        handle_message(mock_vk, mock_upload, {"object": {"message": {"text": "/лед 18 поляна", "peer_id": 5001, "from_id": 5001}}})
+        msg_rl = mock_vk.messages.send.call_args.kwargs["message"]
+        self.assertIn("не чаще 1 замера", msg_rl)
+
+        # Check saved DB row fields
+        conn = get_connection()
+        row = conn.execute("SELECT peer_id, author_name, kind, value, value2, value3, photo_url FROM ice_reports WHERE spot_id='polyana' ORDER BY id DESC LIMIT 1").fetchone()
+        conn.close()
+        self.assertEqual(row["peer_id"], 5001)
+        self.assertEqual(row["author_name"], "Иван Кайтер")
+        self.assertEqual(row["kind"], "thickness")
+        self.assertEqual(row["value"], 16.0)
+        self.assertEqual(row["value2"], 2.0)
+        self.assertEqual(row["value3"], 3.0)
+        self.assertEqual(row["photo_url"], "https://vk.com/photo_16.jpg")
+
+        # 3. /лед поляна -> detailed card + uploaded PNG chart + disclaimer + author link
+        mock_vk.reset_mock()
+        handle_message(mock_vk, mock_upload, {"object": {"message": {"text": "/лед поляна", "peer_id": 5002, "from_id": 5002}}})
+        mock_upload.photo_messages.assert_called_once()
+        msg_det = mock_vk.messages.send.call_args.kwargs["message"]
+        self.assertIn("[id5001|Иван Кайтер]", msg_det)
+        self.assertIn(DISCLAIMER_TEXT, msg_det)
+
+        # 4. /вода 3.2 мякса -> saves water_temp report on myaksa
+        mock_vk.reset_mock()
+        handle_message(mock_vk, mock_upload, {"object": {"message": {"text": "/вода 3.2 мякса", "peer_id": 5002, "from_id": 5002}}})
+        conn = get_connection()
+        wrow = conn.execute("SELECT spot_id, kind, value FROM ice_reports WHERE spot_id='myaksa' ORDER BY id DESC LIMIT 1").fetchone()
+        conn.close()
+        self.assertIsNotNone(wrow)
+        self.assertEqual(wrow["kind"], "water_temp")
+        self.assertEqual(wrow["value"], 3.2)
+
+        # 5. Keyword "забереги" (standalone in PM) for another user -> saves shore_ice
+        mock_vk.reset_mock()
+        handle_message(mock_vk, mock_upload, {"object": {"message": {"text": "забереги мякса", "peer_id": 5003, "from_id": 5003}}})
+        conn = get_connection()
+        zrow = conn.execute("SELECT spot_id, kind FROM ice_reports WHERE spot_id='myaksa' AND peer_id=5003").fetchone()
+        conn.close()
+        self.assertIsNotNone(zrow)
+        self.assertEqual(zrow["kind"], "shore_ice")
+
+        # 6. Out-of-range thickness / water temp rejected cleanly
+        mock_vk.reset_mock()
+        handle_message(mock_vk, mock_upload, {"object": {"message": {"text": "/лед 150 мякса", "peer_id": 5004, "from_id": 5004}}})
+        self.assertIn("0–100", mock_vk.messages.send.call_args.kwargs["message"])
+
+        # 7. Event notifications (below4, freeze, report15)
+        from db import add_ice_subscription
+        from services.alert_service import check_spot_ice_events, notify_ice_report_15cm
+
+        add_ice_subscription(6001, "polyana", "below4")
+        add_ice_subscription(6002, "polyana", "freeze")
+        add_ice_subscription(6003, "polyana", "report15")
+
+        fake_summary = {
+            "spot_name": "Поляна",
+            "current": {"phase": "A", "t_w": 3.5},
+            "forecast_7d": {"freeze_date_range": "18.11–20.11"},
+        }
+        with patch("services.alert_service.send_direct_messages") as mock_dm:
+            check_spot_ice_events("polyana", fake_summary)
+            self.assertEqual(mock_dm.call_count, 2)
+            # Deduplication on second check
+            check_spot_ice_events("polyana", fake_summary)
+            self.assertEqual(mock_dm.call_count, 2)
+
+            notify_ice_report_15cm("polyana", "Поляна", 15.0, "Иван Кайтер", 5001, 999)
+            self.assertEqual(mock_dm.call_count, 3)
+
+
 if __name__ == "__main__":
     unittest.main()

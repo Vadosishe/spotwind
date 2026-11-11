@@ -32,13 +32,20 @@ from db import (
     get_user_subscriptions,
     add_user_subscription,
     remove_user_subscription,
-    get_subscribed_chats
+    get_subscribed_chats,
+    save_ice_report,
+    get_last_user_ice_report_time,
+    add_ice_subscription,
+    remove_ice_subscription,
+    get_user_ice_subscriptions,
 )
 from services.forecast_service import update_spot_forecast, evaluate_shore_safety, calculate_wind_quality, calculate_felt_wind, calculate_wind_chill
 from services.water_level_service import format_water_level_bot_message, get_water_level_summary
-from services.chart_generator import generate_forecast_chart, generate_1chip_station_chart
+from services.chart_generator import generate_forecast_chart, generate_1chip_station_chart, generate_ice_chart
 from services.model_evaluator import evaluate_models_for_spot
 from services.gear_calculator import calculate_gear_sizes
+from services.ice_data import get_all_ice_summaries, get_spot_ice_detail, recompute_spot_ice
+from services.ice_service import DISCLAIMER_TEXT
 
 logger = logging.getLogger("vk_bot")
 
@@ -64,6 +71,8 @@ def get_main_keyboard() -> str:
     keyboard.add_line()
     keyboard.add_button("/сводка", color=VkKeyboardColor.SECONDARY)
     keyboard.add_button("/уровень", color=VkKeyboardColor.PRIMARY)
+    keyboard.add_button("/лед", color=VkKeyboardColor.PRIMARY)
+    keyboard.add_line()
     keyboard.add_button("/помощь", color=VkKeyboardColor.SECONDARY)
     return keyboard.get_keyboard()
 
@@ -186,15 +195,15 @@ def get_catalog_inline_keyboard(page: int = 0) -> str:
     return kb.get_keyboard()
 
 
-def find_spot_from_text(text: str) -> dict:
-    t = text.lower()
+def _find_explicit_spot(text: str) -> Optional[dict]:
+    t = text.lower().replace("ё", "е")
     spots = load_spots()
-    
+
     # 1. Direct keywords and common aliases
     if any(w in t for w in ["прусов", "прусово"]):
         s = get_spot_by_id("prusovo")
         if s: return s
-    if any(w in t for w in ["коприн", "коприно", "взморь"]):
+    if any(w in t for w in ["коприн", "коприно", "взмор"]):
         s = get_spot_by_id("koprino")
         if s: return s
     if any(w in t for w in ["плещеев", "переславл", "синий камень", "серфпоинт"]):
@@ -203,7 +212,7 @@ def find_spot_from_text(text: str) -> dict:
     if any(w in t for w in ["велик", "яхробол", "некрасовск"]):
         s = get_spot_by_id("velikoe_yakhrobol")
         if s: return s
-    if any(w in t for w in ["рыбинск", "аквилон", "свингин", "58"]):
+    if any(w in t for w in ["рыбинск", "аквилон", "свингин"]):
         s = get_spot_by_id("rybinsk")
         if s: return s
     if any(w in t for w in ["шлюз", "вдхр", "водохранилищ"]):
@@ -251,13 +260,15 @@ def find_spot_from_text(text: str) -> dict:
 
     # 2. General matching by ID or significant words
     for s in spots:
-        if s["id"] in t or s["name"].lower() in t:
+        if s["id"] in t or s["name"].lower().replace("ё", "е") in t:
             return s
-        words = [w for w in re.split(r'[\s\(\)/]+', s["name"].lower()) if len(w) >= 4]
+        words = [w for w in re.split(r'[\s\(\)/]+', s["name"].lower().replace("ё", "е")) if len(w) >= 4]
         if any(w in t for w in words):
             return s
+    return None
 
-    return get_default_spot()
+def find_spot_from_text(text: str) -> dict:
+    return _find_explicit_spot(text) or get_default_spot()
 
 def format_clothing_advice(temp_c: Optional[float], wind_speed: float = 0.0) -> Optional[str]:
     """Returns practical clothing and comfort advice for everyday street walks (family/kids) and riders."""
@@ -509,6 +520,8 @@ def format_chat_help_text() -> str:
         "💨 /ветер <спот> — моментальный замер с датчика 1chip, температура и прогноз (напр: /ветер поляна, /ветер пляж)\n"
         "📊 /прогноз <спот> — Retina Ultra-HD график 4 моделей ветра на 48ч\n"
         "📡 /датчик <спот> — график станции 1chip на воде за 24ч\n"
+        "❄️ /лед [спот] — лёд, Т воды и замеры (отправить: /лед <см> <спот> [белый N] [снег N])\n"
+        "🌊 /вода <°C> <спот> — отправить температуру воды (без цифр — уровень ГЭС)\n"
         "🌊 /уровень — уровень Рыбинского водохранилища (ГЭС) и динамика (день/неделя/месяц)\n"
         "🏆 /сравнить — где сегодня лучший ветер (ТОП-5 спотов дня по ветру и безопасности берега)\n"
         "🚦 /сводка — аналитический вердикт дня, лучшее окно каталки и снаряга\n"
@@ -527,6 +540,9 @@ def format_pm_help_text() -> str:
         "• /ветер [спот] — моментальный замер ветра, температура и подсказка по одежде\n"
         "• /прогноз [спот] — график 4 моделей + Красный/Синий Windy в тексте\n"
         "• /датчик [спот] [часы] — детальный график датчика 1chip на воде за 24ч\n"
+        "• /лед [спот] — статус льда, Т воды и график на 7 дней\n"
+        "• /лед <см> <спот> [белый N] [снег N] (+фото) — отправить замер толщины\n"
+        "• /вода <°C> <спот> — отправить температуру воды (или «открыто» / «забереги» / «шуга»)\n"
         "• /уровень — текущий уровень Рыбинского водохранилища, сработка ГЭС и динамика\n"
         "• /сравнить — утренний ТОП-5 лучших спотов для каталки\n"
         "• /сводка — вердикт дня: статус, пик ветра, лучшее окно\n"
@@ -636,6 +652,163 @@ def format_my_subscriptions_text(peer_id: int) -> str:
     lines.append("\n💡 Добавить ещё спот: /подписка")
     lines.append("❌ Отключить все оповещения: /отписка")
     return "\n".join(lines)
+
+def get_ice_spot_inline_keyboard(spot_id: str) -> str:
+    kb = VkKeyboard(inline=True)
+    kb.add_button("🔔 Все события льда", color=VkKeyboardColor.POSITIVE, payload={"action": "ice_sub", "spot_id": spot_id, "event": "all"})
+    kb.add_button("🥶 Вода <4°C", color=VkKeyboardColor.PRIMARY, payload={"action": "ice_sub", "spot_id": spot_id, "event": "below4"})
+    kb.add_line()
+    kb.add_button("❄️ Ледостав", color=VkKeyboardColor.PRIMARY, payload={"action": "ice_sub", "spot_id": spot_id, "event": "freeze"})
+    kb.add_button("🟢 Замер ≥15см", color=VkKeyboardColor.POSITIVE, payload={"action": "ice_sub", "spot_id": spot_id, "event": "report15"})
+    kb.add_line()
+    kb.add_button("🔕 Отписаться от льда", color=VkKeyboardColor.SECONDARY, payload={"action": "ice_unsub", "spot_id": spot_id})
+    return kb.get_keyboard()
+
+
+def format_all_ice_summary_text(data: Dict[str, Any]) -> str:
+    spots = data.get("spots") or []
+    lines = ["❄️ ЛЁД И ТЕМПЕРАТУРА ВОДЫ ПО СПОТАМ:\n"]
+    for s in spots:
+        st = s.get("status")
+        cur = s.get("current")
+        f7 = s.get("forecast_7d") or {}
+        if not st or not cur:
+            lines.append(f"• {s['spot_name']}: данных пока нет")
+            continue
+        emoji = st.get("emoji", "❄️")
+        label = st.get("label", "")
+        phase = cur.get("phase")
+        if phase == "A" or phase == "shuga":
+            tw = cur.get("t_w", 0.0)
+            f_str = f" · ледостав ~{f7['freeze_date_range']}" if f7.get("freeze_date_range") else ""
+            lines.append(f"• {s['spot_name']}: {label} ({tw:.1f}°C{f_str})")
+        else:
+            r = cur.get("h_eff_range_cm") or [cur.get("h_eff_cm", 0.0), cur.get("h_eff_cm", 0.0)]
+            rng_str = f"{r[0]:.0f}–{r[1]:.0f}" if r[0] != r[1] else f"{r[0]:.1f}"
+            src_tag = st.get("source", "модель")
+            lines.append(f"• {s['spot_name']}: {label} (~{rng_str} см, {src_tag})")
+
+    lines.append("\n📌 Детали и график: /лед <спот>")
+    lines.append("📝 Добавить замер: /лед <см> <спот> [белый N] [снег N] (+фото) или /вода <°C> <спот>")
+    lines.append(f"\n⚠️ {data.get('disclaimer', DISCLAIMER_TEXT)}")
+    return "\n".join(lines)
+
+
+def format_spot_ice_detail_text(detail: Dict[str, Any]) -> str:
+    if not detail.get("enabled"):
+        return f"ℹ️ {detail.get('spot_name', 'Спот')}: {detail.get('message', 'мониторинг льда отключён')}\n\n⚠️ {DISCLAIMER_TEXT}"
+
+    st = detail.get("status")
+    cur = detail.get("current")
+    if not st or not cur:
+        return f"❄️ {detail.get('spot_name', 'Спот')}: {detail.get('message', 'данные пока обновляются.')}\n\n⚠️ {detail.get('disclaimer', DISCLAIMER_TEXT)}"
+
+    lines = [
+        f"❄️ ЛЁД И ВОДА · {detail['spot_name']} ({detail.get('water_body', '')})",
+        f"Статус: {st['label']} [{st.get('source', 'модель')}]",
+        f"💡 {st['advice']}",
+    ]
+
+    if cur["phase"] in ("A", "shuga"):
+        tw_r = cur.get("t_w_range", [cur["t_w"], cur["t_w"]])
+        lines.append(f"🌡 Вода: {cur['t_w']:.1f} °C (модели: {tw_r[0]:.1f}..{tw_r[1]:.1f} °C)")
+    else:
+        he_r = cur.get("h_eff_range_cm", [cur["h_eff_cm"], cur["h_eff_cm"]])
+        lines.append(
+            f"📏 Эфф. толщина: {cur['h_eff_cm']:.1f} см (модели: {he_r[0]:.1f}..{he_r[1]:.1f} см)\n"
+            f"   Чёрный: {cur['h_black_cm']:.1f} см · Белый: {cur['h_white_cm']:.1f} см · Снег: {cur['h_s_cm']:.1f} см"
+        )
+        lines.append(f"⚖️ Несущая способность (Голд): ~{cur.get('bear_kg', 0):.0f} кг (справочно)")
+        if cur.get("slush_note"):
+            lines.append(f"⚠️ {cur['slush_note']}")
+
+    f7 = detail.get("forecast_7d") or {}
+    milestones = []
+    if f7.get("freeze_date_range"):
+        milestones.append(f"ледостав ~{f7['freeze_date_range']}")
+    if f7.get("date_7cm_range"):
+        milestones.append(f"≥7 см ~{f7['date_7cm_range']}")
+    if f7.get("date_15cm_range"):
+        milestones.append(f"≥15 см ~{f7['date_15cm_range']}")
+    if milestones:
+        lines.append("🔮 Прогноз: " + " · ".join(milestones))
+
+    bias = detail.get("station_temp_bias")
+    if bias:
+        lines.append(f"🌡 Смещение моделей Т_возд к датчику: {bias['mean_bias_c']:+.1f} °C")
+
+    reports = detail.get("reports") or []
+    if reports:
+        lines.append("\n📋 Последние замеры:")
+        for rep in reports[:3]:
+            pid = rep.get("peer_id", 0)
+            aname = rep.get("author_name") or f"id{pid}"
+            author_link = f"[id{pid}|{aname}]" if pid else aname
+            kind = rep.get("kind")
+            if kind == "thickness":
+                v_str = f"{rep['value']:.1f} см"
+                if rep.get("value2"):
+                    v_str += f" (бел. {rep['value2']:.1f})"
+                if rep.get("value3"):
+                    v_str += f", снег {rep['value3']:.1f}"
+            elif kind == "water_temp":
+                v_str = f"вода {rep['value']:.1f} °C"
+            elif kind == "open_water":
+                v_str = "открытая вода"
+            elif kind == "shore_ice":
+                v_str = "забереги"
+            else:
+                v_str = "шуга"
+            photo_suffix = " 📷" if rep.get("photo_url") else ""
+            lines.append(f"• {rep['time_msk']}: {v_str} — {author_link}{photo_suffix}")
+
+    lines.append(f"\n⚠️ {detail.get('disclaimer', DISCLAIMER_TEXT)}")
+    return "\n".join(lines)
+
+
+def extract_event_photo_url(event) -> Optional[str]:
+    obj = None
+    if isinstance(event, dict):
+        o = event.get("object", event)
+        obj = o.get("message", o) if isinstance(o, dict) else None
+    elif hasattr(event, "message") and event.message:
+        obj = event.message
+    elif hasattr(event, "obj") and isinstance(event.obj, dict):
+        obj = event.obj.get("message", event.obj)
+    elif hasattr(event, "object") and isinstance(event.object, dict):
+        obj = event.object.get("message", event.object)
+
+    if not isinstance(obj, dict):
+        return None
+    if obj.get("photo_url"):
+        return str(obj["photo_url"])
+    for att in obj.get("attachments", []) or []:
+        if not isinstance(att, dict):
+            continue
+        if att.get("type") == "photo" and isinstance(att.get("photo"), dict):
+            sizes = att["photo"].get("sizes", [])
+            if sizes:
+                best = max(sizes, key=lambda s: int(s.get("width", 0)) * int(s.get("height", 0)))
+                if best.get("url"):
+                    return str(best["url"])
+    return None
+
+
+def _resolve_vk_author_name(vk, user_id: Optional[int]) -> str:
+    if not user_id:
+        return "Участник"
+    try:
+        res = vk.users.get(user_ids=user_id)
+        if res and isinstance(res, list) and isinstance(res[0], dict):
+            first = res[0].get("first_name", "")
+            last = res[0].get("last_name", "")
+            full = f"{first} {last}".strip()
+            if full:
+                return full
+    except Exception:
+        pass
+    return f"id{user_id}"
+
 
 def extract_event_data(event):
     text = ""
@@ -839,6 +1012,26 @@ def handle_message(vk, upload: VkUpload, event):
             target_spot = get_spot_by_id(sid) or get_default_spot()
             send_spot_forecast_response(target_spot, send)
             return
+        elif act == "ice_sub":
+            sid = payload.get("spot_id", "polyana")
+            ev = payload.get("event", "all")
+            sub_target = peer_id if not (peer_id >= 2000000000) else (from_id or peer_id)
+            add_ice_subscription(sub_target, sid, ev)
+            s_obj = get_spot_by_id(sid) or get_default_spot()
+            ev_names = {"all": "все события льда", "below4": "вода ниже 4 °C", "freeze": "ожидается ледостав", "report15": "новый замер ≥ 15 см"}
+            send(
+                f"🔔 Подписка на события льда сохранена!\n"
+                f"• Спот: {s_obj['name']}\n"
+                f"• Событие: {ev_names.get(ev, ev)}\n\n"
+                f"⚠️ {DISCLAIMER_TEXT}"
+            )
+            return
+        elif act == "ice_unsub":
+            sid = payload.get("spot_id")
+            sub_target = peer_id if not (peer_id >= 2000000000) else (from_id or peer_id)
+            remove_ice_subscription(sub_target, sid)
+            send(f"🔕 Подписки на события льда по споту отключены.\n\n⚠️ {DISCLAIMER_TEXT}")
+            return
 
     is_group_chat = peer_id >= 2000000000
 
@@ -879,8 +1072,14 @@ def handle_message(vk, upload: VkUpload, event):
             text = "/моя_подписка"
         elif t_clean in ["🚦 сводка дня", "сводка дня", "сводка"]:
             text = "/сводка"
-        elif t_clean in ["🌊 уровень воды", "уровень воды", "уровень", "вода", "гэс", "уровень гэс", "/уровень"]:
+        elif t_clean in ["🌊 уровень воды", "уровень воды", "уровень", "гэс", "уровень гэс", "/уровень"]:
             text = "/уровень"
+        elif t_clean in ["вода"]:
+            text = "/вода"
+        elif t_clean in ["❄️ лёд", "❄️ лед", "лёд", "лед", "❄️ лед и вода", "❄️ лёд и вода"]:
+            text = "/лед"
+        elif re.match(r'^(открыто|открытая вода|забереги|шуга)\b', t_clean.replace("ё", "е")):
+            text = "/" + t_clean
         elif t_clean in ["📖 помощь", "помощь", "help", "справка"]:
             text = "/помощь"
         elif t_clean in ["радар"]:
@@ -922,8 +1121,151 @@ def handle_message(vk, upload: VkUpload, event):
                 send(format_pm_help_text())
                 return
 
+    def _submit_ice_report(spot: dict, kind: str, value: Optional[float] = None, value2: Optional[float] = None, value3: Optional[float] = None, desc: str = ""):
+        if not spot.get("ice", {}).get("enabled"):
+            send(f"⚠️ Спот «{spot['name']}» сухопутный — расчёт льда и замеры воды для него отключены.\n\n⚠️ {DISCLAIMER_TEXT}")
+            return
+        uid = from_id or peer_id
+        now_ts = int(time.time())
+        last_rep_ts = get_last_user_ice_report_time(uid, spot["id"])
+        if last_rep_ts > 0 and (now_ts - last_rep_ts) < 3600:
+            wait_min = max(1, (3600 - (now_ts - last_rep_ts) + 59) // 60)
+            send(f"⏳ Ограничение: не чаще 1 замера на спот в час. Повторите для «{spot['name']}» через ~{wait_min} мин.\n\n⚠️ {DISCLAIMER_TEXT}")
+            return
+
+        author_name = _resolve_vk_author_name(vk, uid)
+        photo_url = extract_event_photo_url(event)
+        rep_id = save_ice_report(
+            spot_id=spot["id"],
+            peer_id=uid,
+            author_name=author_name,
+            reported_at=now_ts,
+            kind=kind,
+            value=value,
+            value2=value2,
+            value3=value3,
+            photo_url=photo_url,
+        )
+        recompute_spot_ice(spot, now_ts=now_ts)
+        if kind == "thickness" and value is not None:
+            wh = min(float(value), float(value2 or 0.0))
+            eff_cm = (float(value) - wh) + 0.5 * wh
+            if eff_cm >= 15.0:
+                try:
+                    from services.alert_service import notify_ice_report_15cm
+                    notify_ice_report_15cm(spot["id"], spot["name"], eff_cm, author_name, uid, rep_id or now_ts)
+                except Exception as e_not:
+                    logger.warning(f"Failed notifying 15cm report: {e_not}")
+
+        author_link = f"[id{uid}|{author_name}]"
+        photo_note = " (с фото 📷)" if photo_url else ""
+        send(
+            f"✅ Замер для спота «{spot['name']}» сохранён{photo_note}!\n"
+            f"• Зафиксировано: {desc}\n"
+            f"• Автор: {author_link}\n"
+            f"Модель пересчитана с учётом вашего замера. Детали: /лед {spot['name']}\n\n"
+            f"⚠️ {DISCLAIMER_TEXT}"
+        )
+
+    text_norm = text.replace("ё", "е")
+
+    # Ice & Water commands (/лед, /лёд, /открыто, /забереги, /шуга)
+    if text_norm.startswith("/лед") or text_norm.startswith("/открыто") or text_norm.startswith("/забереги") or text_norm.startswith("/шуга"):
+        if text_norm.startswith("/открыто"):
+            sp = _find_explicit_spot(text_norm[len("/открыто"):]) or get_default_spot()
+            _submit_ice_report(sp, "open_water", desc="открытая вода")
+            return
+        if text_norm.startswith("/забереги"):
+            sp = _find_explicit_spot(text_norm[len("/забереги"):]) or get_default_spot()
+            _submit_ice_report(sp, "shore_ice", desc="забереги")
+            return
+        if text_norm.startswith("/шуга"):
+            sp = _find_explicit_spot(text_norm[len("/шуга"):]) or get_default_spot()
+            _submit_ice_report(sp, "shuga", desc="шуга")
+            return
+
+        rest = text_norm[len("/лед"):].strip()
+        if not rest:
+            all_ice = get_all_ice_summaries()
+            send(format_all_ice_summary_text(all_ice))
+            return
+
+        if rest.startswith("подписк"):
+            if is_group_chat:
+                send("⚙️ Настройка подписок доступна в ЛС бота.\n\n⚠️ " + DISCLAIMER_TEXT)
+                return
+            sp = _find_explicit_spot(rest) or get_default_spot()
+            ev = "all"
+            if "ниже" in rest or "4" in rest:
+                ev = "below4"
+            elif "ледостав" in rest:
+                ev = "freeze"
+            elif "15" in rest or "замер" in rest:
+                ev = "report15"
+            add_ice_subscription(peer_id, sp["id"], ev)
+            send(f"🔔 Вы подписались на события льда по споту «{sp['name']}» ({ev}).\n\n⚠️ {DISCLAIMER_TEXT}")
+            return
+
+        if rest.startswith("отписк"):
+            sp = _find_explicit_spot(rest)
+            remove_ice_subscription(peer_id, sp["id"] if sp else None)
+            send(f"🔕 Подписка на события льда отключена.\n\n⚠️ {DISCLAIMER_TEXT}")
+            return
+
+        if any(w in rest for w in ("открыта", "открыто")):
+            sp = _find_explicit_spot(rest) or get_default_spot()
+            _submit_ice_report(sp, "open_water", desc="открытая вода")
+            return
+        if "заберег" in rest:
+            sp = _find_explicit_spot(rest) or get_default_spot()
+            _submit_ice_report(sp, "shore_ice", desc="забереги")
+            return
+        if "шуг" in rest:
+            sp = _find_explicit_spot(rest) or get_default_spot()
+            _submit_ice_report(sp, "shuga", desc="шуга")
+            return
+
+        # Check measurement format: /лед <см> <спот> [белый N] [снег N]
+        work = rest
+        white_cm = 0.0
+        snow_cm = None
+        m_white = re.search(r'\bбел(?:ый|ого|ое|ая)?\s+(-?\d+(?:[.,]\d+)?)\b', work)
+        if m_white:
+            white_cm = float(m_white.group(1).replace(",", "."))
+            work = work[:m_white.start()] + " " + work[m_white.end():]
+        m_snow = re.search(r'\bснег(?:а|у|ом)?\s+(-?\d+(?:[.,]\d+)?)\b', work)
+        if m_snow:
+            snow_cm = float(m_snow.group(1).replace(",", "."))
+            work = work[:m_snow.start()] + " " + work[m_snow.end():]
+
+        m_thick = re.search(r'(?<!\S)[-+]?\d+(?:[.,]\d+)?(?!\S)', work)
+        if m_thick:
+            total_cm = float(m_thick.group(0).replace(",", "."))
+            if total_cm < 0.0 or total_cm > 100.0 or white_cm < 0.0 or (snow_cm is not None and (snow_cm < 0.0 or snow_cm > 200.0)):
+                send(f"⚠️ Недопустимое значение: толщина льда должна быть 0–100 см.\n\n⚠️ {DISCLAIMER_TEXT}")
+                return
+            sp = _find_explicit_spot(work) or get_default_spot()
+            desc = f"лёд {total_cm:.1f} см"
+            if white_cm > 0:
+                desc += f" (белый {white_cm:.1f} см)"
+            if snow_cm is not None:
+                desc += f", снег {snow_cm:.1f} см"
+            _submit_ice_report(sp, "thickness", value=total_cm, value2=white_cm, value3=snow_cm, desc=desc)
+            return
+
+        # Otherwise detailed spot ice card + chart
+        target_spot = _find_explicit_spot(rest) or get_default_spot()
+        detail = get_spot_ice_detail(target_spot["id"], allow_fetch=False)
+        card_text = format_spot_ice_detail_text(detail)
+        if detail and detail.get("enabled") and detail.get("series"):
+            ice_png = generate_ice_chart(target_spot["name"], detail)
+            send(card_text, photo_bytes=ice_png, keyboard_override=get_ice_spot_inline_keyboard(target_spot["id"]))
+        else:
+            send(card_text, keyboard_override=get_ice_spot_inline_keyboard(target_spot["id"]) if target_spot.get("ice", {}).get("enabled") else None)
+        return
+
     # 1. Spot weather right now
-    if text.startswith("/ветер"):
+    elif text.startswith("/ветер"):
         target_spot = find_spot_from_text(text)
         reading = get_latest_station_reading(target_spot["id"])
         card_text = format_current_reading_text(target_spot, reading)
@@ -1217,8 +1559,23 @@ def handle_message(vk, upload: VkUpload, event):
         send("❌ Все оповещения о ветре отключены. Чтобы снова настроить: /подписка")
         return
 
-    # 10.5. Water level (/уровень, /вода, /гэс)
-    elif text.startswith("/уровень") or text.startswith("/вода") or text.startswith("/гэс"):
+    # 10.5. Water level (/уровень, /гэс) vs Water temp report (/вода <°C> <спот>)
+    elif text_norm.startswith("/вода"):
+        rest_w = text_norm[len("/вода"):].strip()
+        m_wtemp = re.search(r'(?<!\S)[-+]?\d+(?:[.,]\d+)?(?!\S)', rest_w)
+        if m_wtemp:
+            w_val = float(m_wtemp.group(0).replace(",", "."))
+            if w_val < -0.5 or w_val > 25.0:
+                send(f"⚠️ Недопустимая температура воды ({w_val:.1f} °C): допускается от -0.5 до +25.0 °C.\n\n⚠️ {DISCLAIMER_TEXT}")
+                return
+            sp = _find_explicit_spot(rest_w) or get_default_spot()
+            _submit_ice_report(sp, "water_temp", value=w_val, desc=f"температура воды {w_val:+.1f} °C")
+            return
+        msg = format_water_level_bot_message()
+        send(msg)
+        return
+
+    elif text.startswith("/уровень") or text.startswith("/гэс"):
         msg = format_water_level_bot_message()
         send(msg)
         return
@@ -1233,6 +1590,47 @@ def handle_message(vk, upload: VkUpload, event):
 
     elif peer_id < 2000000000:
         send("⚠️ Неизвестная команда. Напишите /помощь, чтобы посмотреть все команды бота.")
+
+def send_direct_messages(peer_ids: List[int], message: str, photo_bytes: Optional[bytes] = None):
+    """Sends a notification directly to an explicit list of VK peer_ids."""
+    if not VK_GROUP_TOKEN or not peer_ids:
+        return
+    try:
+        vk_session = vk_api.VkApi(token=VK_GROUP_TOKEN)
+        vk = vk_session.get_api()
+        upload = VkUpload(vk_session)
+        for pid in set(int(p) for p in peer_ids):
+            attachment = None
+            if photo_bytes:
+                temp_path = None
+                try:
+                    with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+                        tf.write(photo_bytes)
+                        temp_path = tf.name
+                    photos = upload.photo_messages(photos=temp_path, peer_id=pid)
+                    if photos:
+                        ph = photos[0]
+                        attachment = f"photo{ph['owner_id']}_{ph['id']}"
+                except Exception as e_up:
+                    logger.error(f"Failed direct photo upload for peer {pid}: {e_up}")
+                finally:
+                    if temp_path and os.path.exists(temp_path):
+                        try:
+                            os.remove(temp_path)
+                        except Exception:
+                            pass
+            try:
+                vk.messages.send(
+                    peer_id=pid,
+                    random_id=get_random_id(),
+                    message=message,
+                    attachment=attachment
+                )
+            except Exception as e_msg:
+                logger.error(f"Error sending direct VK message to {pid}: {e_msg}")
+    except Exception as err:
+        logger.error(f"Direct VK send error: {err}")
+
 
 def broadcast_alert(message: str, photo_bytes: Optional[bytes] = None, spot_id: Optional[str] = None, current_speed: Optional[float] = None):
     """Sends message to subscribed chats matching spot_id and speed threshold."""
