@@ -21,6 +21,7 @@ from vk_api.longpoll import VkLongPoll, VkEventType
 from vk_api.bot_longpoll import VkBotLongPoll, VkBotEventType
 from vk_api.upload import VkUpload
 from vk_api.keyboard import VkKeyboard, VkKeyboardColor
+from vk_api.utils import get_random_id
 
 from config import VK_GROUP_TOKEN, load_spots, get_spot_by_id, get_default_spot, get_msk_now, msk_from_timestamp
 from db import (
@@ -725,7 +726,7 @@ def handle_message(vk, upload: VkUpload, event):
 
         vk.messages.send(
             peer_id=peer_id,
-            random_id=int(time.time() * 1000) % 10000000,
+            random_id=get_random_id(),
             message=msg,
             attachment=vk_attachment,
             keyboard=reply_kb
@@ -1281,7 +1282,7 @@ def broadcast_alert(message: str, photo_bytes: Optional[bytes] = None, spot_id: 
             try:
                 vk.messages.send(
                     peer_id=peer_id,
-                    random_id=int(time.time() * 1000) % 10000000,
+                    random_id=get_random_id(),
                     message=message,
                     attachment=attachment
                 )

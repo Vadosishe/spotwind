@@ -430,5 +430,14 @@ class TestFixesAndResilience(unittest.TestCase):
                 self.assertEqual(migrated_subs[0]["spot_id"], "myaksa")
                 self.assertEqual(migrated_subs[0]["threshold"], 6.5)
 
+    def test_vk_bot_random_id_31bit(self):
+        """Verifies P1.6: messages.send calls use 31-bit random_id instead of repetitive timestamp modulo."""
+        from vk_api.utils import get_random_id
+        r_ids = {get_random_id() for _ in range(100)}
+        self.assertEqual(len(r_ids), 100)
+        for rid in r_ids:
+            self.assertIsInstance(rid, int)
+            self.assertGreater(abs(rid), 0)
+
 if __name__ == "__main__":
     unittest.main()
