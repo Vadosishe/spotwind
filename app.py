@@ -1,9 +1,10 @@
 import os
 import sys
+import secrets
 import logging
 from pathlib import Path
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, Response, Query, HTTPException
+from fastapi import FastAPI, Response, Query, HTTPException, Header
 from fastapi.responses import HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -75,19 +76,28 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SpotChecker API", lifespan=lifespan)
 
+from services.alert_service import check_live_wind_spike
+
+INTERNAL_PUSH_TOKEN = os.getenv("INTERNAL_PUSH_TOKEN", "").strip()
+
 @app.post("/api/internal/station-readings")
-def push_station_readings(payload: dict):
+def push_station_readings(payload: dict, x_internal_token: str = Header(default="")):
     """Allows pushing 1chip readings from a machine inside Russia if server is abroad."""
+    token = os.getenv("INTERNAL_PUSH_TOKEN", "").strip()
+    if not token or not secrets.compare_digest(x_internal_token, token):
+        raise HTTPException(status_code=403, detail="Forbidden")
     from db import save_station_readings_batch
     station_id = payload.get("station_id")
     readings = payload.get("readings", [])
     if not station_id or not readings:
         raise HTTPException(status_code=400, detail="Invalid payload")
     inserted = save_station_readings_batch(station_id, readings)
-    try:
-        check_live_wind_spike("polyana")
-    except Exception:
-        pass
+    for s in load_spots():
+        if s.get("station_id") == station_id:
+            try:
+                check_live_wind_spike(s["id"])
+            except Exception:
+                logger.exception("live spike check failed")
     return {"status": "ok", "inserted": inserted}
 
 app.add_middleware(

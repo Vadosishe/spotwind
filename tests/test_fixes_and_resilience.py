@@ -211,5 +211,38 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertEqual(sideshore["type"], "sideshore")
         self.assertEqual(sideshore["safety"], "ideal")
 
+    def test_push_station_readings_auth(self):
+        """Verifies P0.2: /api/internal/station-readings requires X-Internal-Token header."""
+        payload = {
+            "station_id": "0340",
+            "readings": [{
+                "timestamp": int(time.time()),
+                "wind_avg": 5.0,
+                "wind_max": 7.0,
+                "wind_min": 3.0,
+                "wind_dir": 180.0
+            }]
+        }
+        # 1. No token -> 403
+        r_no_token = client.post("/api/internal/station-readings", json=payload)
+        self.assertEqual(r_no_token.status_code, 403)
+
+        # 2. Wrong token -> 403
+        r_bad_token = client.post(
+            "/api/internal/station-readings",
+            json=payload,
+            headers={"X-Internal-Token": "wrong_secret"}
+        )
+        self.assertEqual(r_bad_token.status_code, 403)
+
+        # 3. Correct token -> 200
+        r_ok = client.post(
+            "/api/internal/station-readings",
+            json=payload,
+            headers={"X-Internal-Token": "test_internal_token"}
+        )
+        self.assertEqual(r_ok.status_code, 200)
+        self.assertEqual(r_ok.json()["status"], "ok")
+
 if __name__ == "__main__":
     unittest.main()
