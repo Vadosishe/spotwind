@@ -9,6 +9,7 @@ from db import (
     get_latest_water_level,
     get_water_level_history
 )
+from config import get_msk_now
 
 logger = logging.getLogger("water_level_service")
 
@@ -25,6 +26,85 @@ FPU_RYBINSK_M = 104.00  # Surcharge pool level (Форсированный по�
 
 ALLRIVERS_URL = "https://allrivers.info/gauge/sheksna_cherepovec"
 
+def parse_water_level_html(html: str) -> Optional[Dict[str, Any]]:
+    """
+    Parses water level measurement and measurement date strictly from the measurement block.
+    Enforces sanity bounds: 9600 <= level_cm <= 10450, date <= today.
+    """
+    if not html:
+        return None
+
+    level_cm = None
+    delta_24h_cm = None
+    date_str = None
+    today = get_msk_now().date()
+
+    param_blocks = html.split('class="param"')
+    if len(param_blocks) > 1:
+        # Search for level and measurement date within the param blocks
+        for part in param_blocks[1:4]:
+            clean_part = re.sub(r'<[^>]+>', ' ', part[:600])
+            clean_part = " ".join(clean_part.split())
+
+            if level_cm is None:
+                m_lvl = re.search(r'(\d{4,5})\s*(?:см|cm)(?=\s|$|\(|[,.;])\s*(?:\(([-+]?\d+)\))?', clean_part)
+                if m_lvl:
+                    candidate_lvl = int(m_lvl.group(1))
+                    if 9600 <= candidate_lvl <= 10450:
+                        level_cm = candidate_lvl
+                        if m_lvl.group(2):
+                            delta_24h_cm = int(m_lvl.group(2))
+                    else:
+                        logger.warning(f"Abnormal water level candidate rejected: {candidate_lvl} cm (valid: 9600-10450 cm)")
+
+            if date_str is None:
+                m_date = re.search(r'(\d{1,2})\s*([а-яА-ЯёЁ]+)\s*(\d{4})', clean_part)
+                if m_date:
+                    d, mon_name, y = m_date.groups()
+                    mon_num = RUSSIAN_MONTHS.get(mon_name.lower())
+                    if mon_num:
+                        try:
+                            d_parsed = datetime.date(int(y), mon_num, int(d))
+                            if d_parsed <= today:
+                                date_str = d_parsed.isoformat()
+                            else:
+                                logger.warning(f"Rejecting future measurement date: {d_parsed}")
+                        except ValueError:
+                            pass
+
+    # If date was not directly inside param block, search in the nearby header preceding first param
+    if level_cm and not date_str and len(param_blocks) > 0:
+        header_context = re.sub(r'<[^>]+>', ' ', param_blocks[0][-800:])
+        m_date = re.search(r'(\d{1,2})\s*([а-яА-ЯёЁ]+)\s*(\d{4})', header_context)
+        if m_date:
+            d, mon_name, y = m_date.groups()
+            mon_num = RUSSIAN_MONTHS.get(mon_name.lower())
+            if mon_num:
+                try:
+                    d_parsed = datetime.date(int(y), mon_num, int(d))
+                    if d_parsed <= today:
+                        date_str = d_parsed.isoformat()
+                    else:
+                        logger.warning(f"Rejecting future measurement date: {d_parsed}")
+                except ValueError:
+                    pass
+
+    if not level_cm or not (9600 <= level_cm <= 10450):
+        logger.warning(f"Water level parsing failed: level_cm={level_cm} out of 9600-10450 cm range")
+        return None
+
+    if not date_str:
+        date_str = today.isoformat()
+
+    level_m = round(level_cm / 100.0, 2)
+    return {
+        "date": date_str,
+        "level_cm": level_cm,
+        "level_m": level_m,
+        "delta_24h_cm": delta_24h_cm,
+        "source": "Канал имени Москвы (AllRivers)"
+    }
+
 def fetch_water_level_online() -> Optional[Dict[str, Any]]:
     """
     Fetches the latest official water level from AllRivers gauge (Sheksna / Rybinsk reservoir, Cherepovets).
@@ -40,54 +120,20 @@ def fetch_water_level_online() -> Optional[Dict[str, Any]]:
         with urllib.request.urlopen(req, timeout=12) as response:
             html = response.read().decode("utf-8", errors="ignore")
 
-        level_cm = None
-        delta_24h_cm = None
-        date_str = None
-
-        # Look for measurement date: e.g. "08 октября 2026"
-        m_date = re.search(r'(\d{1,2})\s*([а-яА-ЯёЁ]+)\s*(\d{4})', html)
-        if m_date:
-            day, mon_name, year = m_date.groups()
-            mon_num = RUSSIAN_MONTHS.get(mon_name.lower())
-            if mon_num:
-                date_str = f"{year}-{mon_num:02d}-{int(day):02d}"
-
-        # Look for water level block: e.g. "10040 см (-5)"
-        for part in html.split('class="param"')[1:]:
-            clean_part = re.sub(r'<[^>]+>', ' ', part[:400])
-            clean_part = " ".join(clean_part.split())
-            m_lvl = re.search(r'(\d{4,5})\s*(?:см|cm|[а-яА-Я]+)\s*(?:\(([-+]?\d+)\))?', clean_part)
-            if m_lvl:
-                level_cm = int(m_lvl.group(1))
-                if m_lvl.group(2):
-                    delta_24h_cm = int(m_lvl.group(2))
-                break
-
-        if not level_cm:
-            logger.warning("Could not extract water level numbers from AllRivers page.")
+        parsed = parse_water_level_html(html)
+        if not parsed:
             return None
 
-        if not date_str:
-            date_str = datetime.date.today().isoformat()
-
-        level_m = round(level_cm / 100.0, 2)
-
         save_water_level(
-            date_str=date_str,
-            level_cm=level_cm,
-            level_m=level_m,
-            delta_24h_cm=delta_24h_cm,
-            source="Канал имени Москвы (AllRivers)"
+            date_str=parsed["date"],
+            level_cm=parsed["level_cm"],
+            level_m=parsed["level_m"],
+            delta_24h_cm=parsed["delta_24h_cm"],
+            source=parsed["source"]
         )
 
-        logger.info(f"Successfully fetched water level for {date_str}: {level_m}m ({level_cm}cm), delta: {delta_24h_cm}cm")
-        return {
-            "date": date_str,
-            "level_cm": level_cm,
-            "level_m": level_m,
-            "delta_24h_cm": delta_24h_cm,
-            "source": "Канал имени Москвы (AllRivers)"
-        }
+        logger.info(f"Successfully fetched water level for {parsed['date']}: {parsed['level_m']}m ({parsed['level_cm']}cm), delta: {parsed['delta_24h_cm']}cm")
+        return parsed
     except Exception as e:
         logger.error(f"Error fetching water level online: {e}")
         return None
@@ -97,7 +143,7 @@ def get_water_level_summary() -> Dict[str, Any]:
     Returns current water level summary with daily, weekly (7d), and monthly (30d) deltas.
     If no today's record exists, attempts an online fetch.
     """
-    today_str = datetime.date.today().isoformat()
+    today_str = get_msk_now().date().isoformat()
     latest = get_latest_water_level()
 
     # If nothing in DB or latest is older than today, try online fetch

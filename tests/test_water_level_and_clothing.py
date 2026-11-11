@@ -31,6 +31,7 @@ from db import (
 )
 from services.water_level_service import (
     fetch_water_level_online,
+    parse_water_level_html,
     get_water_level_summary,
     format_water_level_bot_message,
     NPU_RYBINSK_M
@@ -70,6 +71,29 @@ class TestWaterLevelService(unittest.TestCase):
             self.assertEqual(res["level_cm"], 10040)
             self.assertEqual(res["level_m"], 100.40)
             self.assertEqual(res["delta_24h_cm"], -5)
+
+    def test_water_level_sanity_bounds_and_future_date(self):
+        """Verifies P1.8: rejects water levels outside 9600-10450 cm and rejects future dates."""
+        # 1. Level too low (< 9600) -> rejected
+        html_low = '<div class="param"><span>Уровень</span> 9500 см</div>'
+        self.assertIsNone(parse_water_level_html(html_low))
+
+        # 2. Level too high (> 10450) -> rejected
+        html_high = '<div class="param"><span>Уровень</span> 10500 см</div>'
+        self.assertIsNone(parse_water_level_html(html_high))
+
+        # 3. Valid level (10150 cm) -> accepted
+        html_valid = '<div class="param"><span>Уровень</span> 10150 см (+3)</div>'
+        res_valid = parse_water_level_html(html_valid)
+        self.assertIsNotNone(res_valid)
+        self.assertEqual(res_valid["level_cm"], 10150)
+        self.assertEqual(res_valid["delta_24h_cm"], 3)
+
+        # 4. Future date -> rejected, falls back to today
+        html_future = '<div class="date">01 января 2099</div><div class="param"><span>Уровень</span> 10040 см</div>'
+        res_future = parse_water_level_html(html_future)
+        self.assertIsNotNone(res_future)
+        self.assertNotEqual(res_future["date"], "2099-01-01")
 
     def test_get_water_level_summary_calculations(self):
         today = datetime.date.today()
