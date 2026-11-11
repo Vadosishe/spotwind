@@ -308,6 +308,8 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
         gusts = []
         dirs = []
         temps = []
+        precips = []
+        w_codes = []
 
         for m_key, m_label in MODEL_NAMES.items():
             if m_key in time_models:
@@ -316,6 +318,8 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
                 gu = row.get("wind_gust")
                 di = row.get("wind_dir", 0.0)
                 te = row.get("temperature")
+                pr = row.get("precipitation", 0.0)
+                wc = row.get("weather_code", 0)
 
                 if sp is not None:
                     models[m_key] = {
@@ -325,8 +329,8 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
                         "wind_dir": float(di) if di is not None else 0.0,
                         "wind_dir_compass": dir_to_compass(float(di)) if di is not None else "",
                         "temperature": float(te) if te is not None else None,
-                        "precipitation": 0.0,
-                        "weather_code": 0
+                        "precipitation": float(pr) if pr is not None else 0.0,
+                        "weather_code": int(wc) if wc is not None else 0
                     }
                     speeds.append(float(sp))
                     if gu is not None:
@@ -335,6 +339,10 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
                         dirs.append(float(di))
                     if te is not None:
                         temps.append(float(te))
+                    if pr is not None:
+                        precips.append(float(pr))
+                    if wc is not None:
+                        w_codes.append(int(wc))
 
         if not speeds:
             continue
@@ -378,6 +386,19 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
         chill_temp = calculate_wind_chill(mean_temp, avg_speed)
         min_wind = max(0.5, round(2 * avg_speed - max_gust, 1))
 
+        avg_precip = round(sum(precips) / len(precips), 2) if precips else 0.0
+        primary_w_code = max(set(w_codes), key=w_codes.count) if w_codes else 0
+
+        # Convective storm / Squall detection for fallback snapshots
+        is_squall_risk = False
+        squall_label = None
+        if (avg_precip >= 0.8 or primary_w_code in [80, 81, 82, 95, 96, 99]) and (max_gust - avg_speed >= 3.2 or max_gust >= 10.0):
+            is_squall_risk = True
+            if primary_w_code in [95, 96, 99]:
+                squall_label = "Грозовой фронт («кирпич»)"
+            else:
+                squall_label = "Ливневый шквал (туча)"
+
         result.append({
             "target_time": t_str,
             "models": models,
@@ -397,10 +418,10 @@ def process_forecast_snapshots(snapshots: List[Dict[str, Any]], shore_facing_deg
                 "shore_safety": shore_safety,
                 "temperature": mean_temp,
                 "wind_chill": chill_temp,
-                "precipitation": 0.0,
-                "weather_code": 0,
-                "squall_risk": False,
-                "squall_label": None
+                "precipitation": avg_precip,
+                "weather_code": primary_w_code,
+                "squall_risk": is_squall_risk,
+                "squall_label": squall_label
             }
         })
 
@@ -433,7 +454,9 @@ def update_spot_forecast(spot_id: str, force: bool = False) -> Optional[List[Dic
                     "wind_speed": m_val["wind_speed"],
                     "wind_gust": m_val.get("wind_gust"),
                     "wind_dir": m_val["wind_dir"],
-                    "temperature": m_val.get("temperature")
+                    "temperature": m_val.get("temperature"),
+                    "precipitation": m_val.get("precipitation", 0.0),
+                    "weather_code": m_val.get("weather_code", 0)
                 })
 
         try:

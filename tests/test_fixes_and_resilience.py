@@ -553,5 +553,53 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertAlmostEqual(acc_row["mae_speed"], 1.0, places=2)
         self.assertEqual(acc_row["samples_count"], 3)
 
+    def test_forecast_snapshot_precipitation_and_squall_fallback(self):
+        """Verifies P2.2: forecast_snapshots preserves precipitation & weather_code, and fallback detects squall risk."""
+        from db import save_forecasts, get_latest_forecast_snapshots, get_connection
+        from services.forecast_service import process_forecast_snapshots
+
+        fetch_ts = int(time.time())
+        spot_id = "vichelovo"
+        rows = [
+            {
+                "target_time": "2026-11-15T15:00",
+                "model": "ecmwf_ifs025",
+                "wind_speed": 6.0,
+                "wind_gust": 11.5,
+                "wind_dir": 180.0,
+                "temperature": 15.0,
+                "precipitation": 2.5,
+                "weather_code": 95 # Thunderstorm
+            },
+            {
+                "target_time": "2026-11-15T15:00",
+                "model": "gfs_seamless",
+                "wind_speed": 6.5,
+                "wind_gust": 12.0,
+                "wind_dir": 190.0,
+                "temperature": 14.5,
+                "precipitation": 1.8,
+                "weather_code": 95
+            }
+        ]
+        save_forecasts(spot_id, fetch_ts, rows)
+
+        conn = get_connection()
+        row = conn.execute("SELECT precipitation, weather_code FROM forecast_snapshots WHERE spot_id=? AND model='ecmwf_ifs025'", (spot_id,)).fetchone()
+        conn.close()
+        self.assertIsNotNone(row)
+        self.assertEqual(row["precipitation"], 2.5)
+        self.assertEqual(row["weather_code"], 95)
+
+        # Fallback reconstruction
+        snapshots = get_latest_forecast_snapshots(spot_id)
+        processed = process_forecast_snapshots(snapshots, shore_facing_deg=205.0)
+        self.assertEqual(len(processed), 1)
+        c = processed[0]["consensus"]
+        self.assertGreater(c["precipitation"], 1.0)
+        self.assertEqual(c["weather_code"], 95)
+        self.assertTrue(c["squall_risk"])
+        self.assertIn("Грозовой", c["squall_label"])
+
 if __name__ == "__main__":
     unittest.main()

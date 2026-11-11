@@ -88,12 +88,28 @@ def init_db():
             wind_gust REAL,
             wind_dir REAL NOT NULL,
             temperature REAL,
+            precipitation REAL DEFAULT 0.0,
+            weather_code INTEGER DEFAULT 0,
             UNIQUE(spot_id, fetch_time, target_time, model)
         );
     """)
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_forecast ON forecast_snapshots(spot_id, target_time);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_lookup ON forecast_snapshots(spot_id, fetch_time DESC);")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_snapshots_target ON forecast_snapshots(spot_id, target_time);")
+
+    # Safe column migration for forecast_snapshots
+    cursor.execute("PRAGMA table_info(forecast_snapshots);")
+    existing_snap_cols = [row[1] for row in cursor.fetchall()]
+    if "precipitation" not in existing_snap_cols:
+        try:
+            cursor.execute("ALTER TABLE forecast_snapshots ADD COLUMN precipitation REAL DEFAULT 0.0;")
+        except Exception:
+            pass
+    if "weather_code" not in existing_snap_cols:
+        try:
+            cursor.execute("ALTER TABLE forecast_snapshots ADD COLUMN weather_code INTEGER DEFAULT 0;")
+        except Exception:
+            pass
 
     # Model accuracy tracking
     cursor.execute("""
@@ -322,15 +338,11 @@ def get_max_station_timestamp(station_id: str) -> int:
 def save_forecasts(spot_id: str, fetch_time: int, forecasts: List[Dict[str, Any]]):
     conn = get_connection()
     cursor = conn.cursor()
-    # Retain at most 12 hours of snapshot history per spot to keep DB compact and fast
-    cutoff = fetch_time - 43200
-    cursor.execute("DELETE FROM forecast_snapshots WHERE spot_id = ? AND fetch_time < ?", (spot_id, cutoff))
-
     for f in forecasts:
         cursor.execute("""
             INSERT OR REPLACE INTO forecast_snapshots
-            (spot_id, fetch_time, target_time, model, wind_speed, wind_gust, wind_dir, temperature)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (spot_id, fetch_time, target_time, model, wind_speed, wind_gust, wind_dir, temperature, precipitation, weather_code)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             spot_id,
             fetch_time,
@@ -339,8 +351,12 @@ def save_forecasts(spot_id: str, fetch_time: int, forecasts: List[Dict[str, Any]
             f["wind_speed"],
             f.get("wind_gust"),
             f["wind_dir"],
-            f.get("temperature")
+            f.get("temperature"),
+            f.get("precipitation", 0.0),
+            f.get("weather_code", 0)
         ))
+    # Retain latest successful forecast snapshot fetch per spot for fallback
+    cursor.execute("DELETE FROM forecast_snapshots WHERE spot_id = ? AND fetch_time < ?", (spot_id, fetch_time))
     conn.commit()
     conn.close()
 
@@ -390,7 +406,15 @@ def purge_old_data(days_forecast: int = 1, days_readings: int = 60, days_verif: 
         f_cutoff = now_ts - (days_forecast * 86400)
         r_cutoff = now_ts - (days_readings * 86400)
         v_cutoff = now_ts - (days_verif * 86400)
-        cursor.execute("DELETE FROM forecast_snapshots WHERE fetch_time < ?", (f_cutoff,))
+        cursor.execute("""
+            DELETE FROM forecast_snapshots
+            WHERE fetch_time < ? AND id NOT IN (
+                SELECT fs1.id FROM forecast_snapshots fs1
+                WHERE fs1.fetch_time = (
+                    SELECT MAX(fs2.fetch_time) FROM forecast_snapshots fs2 WHERE fs2.spot_id = fs1.spot_id
+                )
+            )
+        """, (f_cutoff,))
         del_f = cursor.rowcount
         cursor.execute("DELETE FROM station_readings WHERE timestamp < ?", (r_cutoff,))
         del_r = cursor.rowcount
