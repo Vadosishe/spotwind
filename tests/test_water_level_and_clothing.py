@@ -95,6 +95,43 @@ class TestWaterLevelService(unittest.TestCase):
         self.assertIsNotNone(res_future)
         self.assertNotEqual(res_future["date"], "2099-01-01")
 
+    def test_modern_allrivers_gauge_metrics_parser(self):
+        """Verifies parser handles new AllRivers HTML (gauge-metrics, 3-letter month, time tag)."""
+        today = datetime.date.today()
+        y_str = today.strftime("%Y-%m-%d")
+        sample_modern_html = f"""
+        <header>
+            <time datetime="{y_str}T08:00:00+03:00"><i class="fa-regular fa-clock"></i>17 ноя 2026</time>
+        </header>
+        <div class="gauge-metrics">
+            <a class="gauge-metric gauge-metric--primary" href="/gauge/sheksna_cherepovec/waterlevel">
+                <span class="gauge-metric__label">Уровень воды</span>
+                <strong>10046 <small>см</small></strong>
+                <span class="gauge-metric__change is-up"><i class="fa-solid fa-arrow-trend-up"></i>+7 см за сутки</span>
+            </a>
+        </div>
+        """
+        parsed = parse_water_level_html(sample_modern_html)
+        self.assertIsNotNone(parsed)
+        self.assertEqual(parsed["level_cm"], 10046)
+        self.assertEqual(parsed["level_m"], 100.46)
+        self.assertEqual(parsed["delta_24h_cm"], 7)
+        self.assertEqual(parsed["date"], y_str)
+
+        # Also test text-only 3-letter Russian month when <time> tag is omitted
+        html_abbr = """
+        <header>17 ноя 2025</header>
+        <div class="gauge-metrics">
+            <strong>10035 <small>см</small></strong>
+            <span class="gauge-metric__change">-3 см за сутки</span>
+        </div>
+        """
+        parsed_abbr = parse_water_level_html(html_abbr)
+        self.assertIsNotNone(parsed_abbr)
+        self.assertEqual(parsed_abbr["level_cm"], 10035)
+        self.assertEqual(parsed_abbr["delta_24h_cm"], -3)
+        self.assertEqual(parsed_abbr["date"], "2025-11-17")
+
     def test_get_water_level_summary_calculations(self):
         today = datetime.date.today()
         d_today = today.isoformat()

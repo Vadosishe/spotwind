@@ -21,6 +21,7 @@ DB_PATH = os.getenv("DB_PATH", str(BASE_DIR / "wind_data.sqlite3"))
 SPOTS_FILE = os.getenv("SPOTS_FILE", str(BASE_DIR / "spots.json"))
 
 VK_GROUP_TOKEN = os.getenv("VK_GROUP_TOKEN", "").strip()
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://wind.cross-roads.pro").strip().rstrip("/")
 PORT = int(os.getenv("PORT", "8000"))
 HOST = os.getenv("HOST", "0.0.0.0")
 

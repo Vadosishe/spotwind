@@ -384,6 +384,7 @@ def _assemble_spot_ice_summary(
     reference_inputs: Optional[List[Dict[str, Any]]],
     now_ts: int,
     computed_at: int,
+    include_series: bool = True,
 ) -> Dict[str, Any]:
     spot_id = spot["id"]
     ice_params = spot.get("ice", {})
@@ -431,48 +432,53 @@ def _assemble_spot_ice_summary(
     if isinstance(status.get("report"), dict) and status["report"].get("reported_at") is not None:
         status["report"] = _format_public_reports([status["report"]], spot_id=spot_id, limit=1)[0]
 
-    # Combine hourly series across models for chart rendering (-7d..+7d)
-    by_time: Dict[str, List[Dict[str, Any]]] = {}
-    for mr in model_results.values():
-        for pt in mr.get("series", []):
-            by_time.setdefault(pt["time"], []).append(pt)
-
     hourly_series = []
-    for t_val in sorted(by_time.keys()):
-        pts = by_time[t_val]
-        tw_list = [p["t_w"] for p in pts]
-        he_list = [p["h_eff_cm"] for p in pts]
-        ta_list = [p["t_air"] for p in pts if p.get("t_air") is not None]
-        hourly_series.append({
-            "time": t_val,
-            "t_w_mid": round(statistics.median(tw_list), 2),
-            "t_w_min": round(min(tw_list), 2),
-            "t_w_max": round(max(tw_list), 2),
-            "h_eff_mid_cm": round(statistics.median(he_list), 1),
-            "h_eff_min_cm": round(min(he_list), 1),
-            "h_eff_max_cm": round(max(he_list), 1),
-            "t_air_mid": round(statistics.median(ta_list), 1) if ta_list else None,
-        })
-
     per_model = {}
-    for m_key, mr in model_results.items():
-        c = mr["current"]
-        per_model[m_key] = {
-            "label": mr["label"],
-            "phase": c["phase"],
-            "t_w": round(c["t_w"], 2),
-            "h_black_cm": round(c["h_black_cm"], 1),
-            "h_white_cm": round(c["h_white_cm"], 1),
-            "h_s_cm": round(c["h_s_cm"], 1),
-            "h_eff_cm": round(c["h_eff_cm"], 1),
-            "forecast_end_eff_cm": round(mr["forecast_end"]["h_eff_cm"], 1),
-            "forecast_end_t_w": round(mr["forecast_end"]["t_w"], 2),
-            "freeze_time": mr.get("freeze_time"),
-            "reach_7_time": mr.get("reach_7_time"),
-            "reach_15_time": mr.get("reach_15_time"),
-        }
+    formatted_reports: List[Dict[str, Any]] = []
+    station_temp_bias = None
 
-    formatted_reports = _format_public_reports(reports, spot_id=spot_id, limit=10)
+    if include_series:
+        # Combine hourly series across models for chart rendering (-7d..+7d)
+        by_time: Dict[str, List[Dict[str, Any]]] = {}
+        for mr in model_results.values():
+            for pt in mr.get("series", []):
+                by_time.setdefault(pt["time"], []).append(pt)
+
+        for t_val in sorted(by_time.keys()):
+            pts = by_time[t_val]
+            tw_list = [p["t_w"] for p in pts]
+            he_list = [p["h_eff_cm"] for p in pts]
+            ta_list = [p["t_air"] for p in pts if p.get("t_air") is not None]
+            hourly_series.append({
+                "time": t_val,
+                "t_w_mid": round(statistics.median(tw_list), 2),
+                "t_w_min": round(min(tw_list), 2),
+                "t_w_max": round(max(tw_list), 2),
+                "h_eff_mid_cm": round(statistics.median(he_list), 1),
+                "h_eff_min_cm": round(min(he_list), 1),
+                "h_eff_max_cm": round(max(he_list), 1),
+                "t_air_mid": round(statistics.median(ta_list), 1) if ta_list else None,
+            })
+
+        for m_key, mr in model_results.items():
+            c = mr["current"]
+            per_model[m_key] = {
+                "label": mr["label"],
+                "phase": c["phase"],
+                "t_w": round(c["t_w"], 2),
+                "h_black_cm": round(c["h_black_cm"], 1),
+                "h_white_cm": round(c["h_white_cm"], 1),
+                "h_s_cm": round(c["h_s_cm"], 1),
+                "h_eff_cm": round(c["h_eff_cm"], 1),
+                "forecast_end_eff_cm": round(mr["forecast_end"]["h_eff_cm"], 1),
+                "forecast_end_t_w": round(mr["forecast_end"]["t_w"], 2),
+                "freeze_time": mr.get("freeze_time"),
+                "reach_7_time": mr.get("reach_7_time"),
+                "reach_15_time": mr.get("reach_15_time"),
+            }
+
+        formatted_reports = _format_public_reports(reports, spot_id=spot_id, limit=10)
+        station_temp_bias = get_station_temp_bias(spot_id, days=7)
 
     return {
         "spot_id": spot_id,
@@ -505,13 +511,17 @@ def _assemble_spot_ice_summary(
         },
         "models": per_model,
         "reports": formatted_reports,
-        "station_temp_bias": get_station_temp_bias(spot_id, days=7),
+        "station_temp_bias": station_temp_bias,
         "series": hourly_series,
         "disclaimer": DISCLAIMER_TEXT,
     }
 
 
-def get_spot_ice_summary(spot_id: str, allow_compute: bool = True) -> Optional[Dict[str, Any]]:
+def get_spot_ice_summary(
+    spot_id: str,
+    allow_compute: bool = True,
+    include_series: bool = True,
+) -> Optional[Dict[str, Any]]:
     """Loads cached ice summary from `ice_state` or computes it from `ice_inputs`."""
     spot = get_spot_by_id(spot_id)
     if not spot or not spot.get("ice", {}).get("enabled"):
@@ -523,9 +533,15 @@ def get_spot_ice_summary(spot_id: str, allow_compute: bool = True) -> Optional[D
         max_computed = max(v["computed_at"] for v in cached.values())
         model_results = {m: v["data"] for m, v in cached.items()}
         reports = get_ice_reports(spot_id, limit=50)
-        # Re-read reference inputs for thaw validation of reports
-        first_m = next(iter(model_results.keys()), None)
-        ref_inputs = get_ice_inputs(spot_id, first_m) if first_m else []
+        # Re-read only the last 4d of reference inputs, and only if fresh reports exist for thaw validation
+        fresh_cutoff_ts = now_ts - 3 * 86400
+        has_recent_reports = any(int(r.get("reported_at", 0) or 0) >= fresh_cutoff_ts for r in reports)
+        first_m = next(iter(model_results.keys()), None) if has_recent_reports else None
+        if first_m:
+            ref_start = (msk_from_timestamp(now_ts) - datetime.timedelta(days=4)).strftime("%Y-%m-%dT%H:00")
+            ref_inputs = get_ice_inputs(spot_id, first_m, start_time=ref_start)
+        else:
+            ref_inputs = []
         # If reports changed more recently than cached computation, recompute cleanly
         latest_rep_ts = int(reports[0]["reported_at"]) if reports else 0
         if latest_rep_ts <= max_computed and (now_ts - max_computed) < 14400:
@@ -536,6 +552,7 @@ def get_spot_ice_summary(spot_id: str, allow_compute: bool = True) -> Optional[D
                 reference_inputs=ref_inputs,
                 now_ts=now_ts,
                 computed_at=max_computed,
+                include_series=include_series,
             )
 
     if allow_compute:
@@ -596,7 +613,7 @@ def get_all_ice_summaries() -> Dict[str, Any]:
     for s in spots:
         if not s.get("ice", {}).get("enabled"):
             continue
-        summary = get_spot_ice_summary(s["id"], allow_compute=True)
+        summary = get_spot_ice_summary(s["id"], allow_compute=True, include_series=False)
         if summary:
             items.append({
                 "spot_id": summary["spot_id"],

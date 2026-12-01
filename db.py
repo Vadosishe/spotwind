@@ -175,6 +175,7 @@ def init_db():
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_lookup ON forecast_verif(spot_id, target_time);")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_issued ON forecast_verif(issued_at);")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_verif_spot_issued_target ON forecast_verif(spot_id, issued_at, target_time);")
 
         # Ice & water temperature inputs, human reports, and cached states
         cursor.execute("""
@@ -231,6 +232,15 @@ def init_db():
             );
         """)
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_ice_sub_spot ON ice_subscriptions(spot_id, event_type);")
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_settings (
+                peer_id INTEGER PRIMARY KEY,
+                default_spot_id TEXT,
+                default_weight_kg REAL,
+                updated_at INTEGER DEFAULT (strftime('%s', 'now'))
+            );
+        """)
 
         # One-time migration from subscribed_chats.json if table is empty
         cursor.execute("SELECT COUNT(*) as cnt FROM subscriptions;")
@@ -460,8 +470,14 @@ def save_forecast_verification(spot_id: str, issued_at: int, rows: List[Dict[str
                 continue
         conn.commit()
 
-def purge_old_data(days_forecast: int = 1, days_readings: int = 60, days_verif: int = 30) -> tuple:
-    """Periodic maintenance: removes stale forecast snapshots, old verif runs (>30d), and old readings."""
+def purge_old_data(
+    days_forecast: int = 1,
+    days_readings: int = 60,
+    days_verif: int = 30,
+    days_ice_inputs: int = 150,
+    days_alerts: int = 60,
+) -> tuple:
+    """Periodic maintenance: removes stale forecast snapshots, old verif runs (>30d), old readings, old ice_inputs & alert_log."""
     try:
         with closing(get_connection()) as conn:
             cursor = conn.cursor()
@@ -469,6 +485,8 @@ def purge_old_data(days_forecast: int = 1, days_readings: int = 60, days_verif: 
             f_cutoff = now_ts - (days_forecast * 86400)
             r_cutoff = now_ts - (days_readings * 86400)
             v_cutoff = now_ts - (days_verif * 86400)
+            a_cutoff = now_ts - (days_alerts * 86400)
+            ice_cutoff_str = msk_from_timestamp(now_ts - (days_ice_inputs * 86400)).strftime("%Y-%m-%dT%H:00")
             cursor.execute("""
                 DELETE FROM forecast_snapshots
                 WHERE fetch_time < ? AND id NOT IN (
@@ -483,8 +501,15 @@ def purge_old_data(days_forecast: int = 1, days_readings: int = 60, days_verif: 
             del_r = cursor.rowcount
             cursor.execute("DELETE FROM forecast_verif WHERE issued_at < ?", (v_cutoff,))
             del_v = cursor.rowcount
+            cursor.execute("DELETE FROM ice_inputs WHERE time < ?", (ice_cutoff_str,))
+            del_i = cursor.rowcount
+            cursor.execute("DELETE FROM alert_log WHERE sent_at < ?", (a_cutoff,))
+            del_a = cursor.rowcount
             conn.commit()
-            logger.info(f"Database maintenance: purged {del_f} forecast snapshots, {del_v} verif rows, and {del_r} old station readings.")
+            logger.info(
+                f"Database maintenance: purged {del_f} forecast snapshots, {del_v} verif rows, "
+                f"{del_r} old station readings, {del_i} ice_inputs, {del_a} alert_log."
+            )
             return del_f, del_r
     except Exception as e:
         logger.error(f"Database purge error: {e}")
@@ -690,6 +715,50 @@ def get_subscribed_chats() -> List[int]:
     except Exception as e:
         logger.error(f"Error querying subscribed chats: {e}")
         return []
+
+def get_user_settings(peer_id: int) -> Dict[str, Any]:
+    """Returns personal settings (default_spot_id, default_weight_kg) for a peer_id."""
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT peer_id, default_spot_id, default_weight_kg FROM user_settings WHERE peer_id = ?",
+                (int(peer_id),),
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else {}
+    except Exception as e:
+        logger.error(f"Error getting user_settings for {peer_id}: {e}")
+        return {}
+
+def upsert_user_settings(
+    peer_id: int,
+    default_spot_id: Optional[str] = None,
+    default_weight_kg: Optional[float] = None,
+) -> bool:
+    """Creates or updates personal user settings, preserving unspecified fields."""
+    try:
+        with closing(get_connection()) as conn:
+            cursor = conn.cursor()
+            now_ts = int(time.time())
+            cursor.execute("""
+                INSERT INTO user_settings (peer_id, default_spot_id, default_weight_kg, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(peer_id) DO UPDATE SET
+                    default_spot_id = COALESCE(excluded.default_spot_id, user_settings.default_spot_id),
+                    default_weight_kg = COALESCE(excluded.default_weight_kg, user_settings.default_weight_kg),
+                    updated_at = excluded.updated_at
+            """, (
+                int(peer_id),
+                default_spot_id,
+                round(float(default_weight_kg), 1) if default_weight_kg is not None else None,
+                now_ts,
+            ))
+            conn.commit()
+            return True
+    except Exception as e:
+        logger.error(f"Error saving user_settings for {peer_id}: {e}")
+        return False
 
 # --- Ice & Water Monitoring DB Helpers ---
 

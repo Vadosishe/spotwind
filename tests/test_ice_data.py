@@ -36,8 +36,9 @@ class TestIceDataPipeline(unittest.TestCase):
 
     def test_fetch_parse_refresh_and_recompute_with_mocked_open_meteo(self):
         """Verifies Step 3: Open-Meteo 4-model fetch parsing, DB upsert, recompute and ice_state cache."""
-        now_msk = datetime.datetime(2026, 11, 20, 12, 0)
-        start_msk = datetime.datetime(2026, 8, 25, 0, 0)
+        from config import get_msk_now
+        now_msk = get_msk_now().replace(minute=0, second=0, microsecond=0)
+        start_msk = now_msk - datetime.timedelta(days=87)
         total_hours = int((now_msk + datetime.timedelta(days=7) - start_msk).total_seconds() // 3600)
 
         times = [(start_msk + datetime.timedelta(hours=h)).strftime("%Y-%m-%dT%H:00") for h in range(total_hours)]
@@ -737,6 +738,30 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         self.assertIn("forecast_days=7", call_urls[0])
         mock_sleep.assert_called_once_with(1.0)
         self.assertTrue(any("429" in msg for msg in cm.output))
+
+    def test_get_all_ice_summaries_skips_ice_inputs_without_recent_reports(self):
+        """Verifies /api/ice fast path: get_all_ice_summaries skips reading ice_inputs when no fresh reports exist."""
+        conn = get_connection()
+        has_state = conn.execute("SELECT COUNT(*) FROM ice_state WHERE spot_id='polyana'").fetchone()[0]
+        conn.execute("DELETE FROM ice_reports WHERE spot_id='polyana'")
+        conn.commit()
+        conn.close()
+        if has_state == 0:
+            TestIceDataPipeline().test_fetch_parse_refresh_and_recompute_with_mocked_open_meteo()
+            conn = get_connection()
+            conn.execute("DELETE FROM ice_reports WHERE spot_id='polyana'")
+            conn.commit()
+            conn.close()
+
+        polyana_spot = get_spot_by_id("polyana")
+        with patch("services.ice_data.load_spots", return_value=[polyana_spot]), \
+             patch("services.ice_data.get_ice_inputs") as mock_get_inputs, \
+             patch("services.ice_data.get_station_temp_bias") as mock_bias:
+            res = ice_data.get_all_ice_summaries()
+            self.assertEqual(len(res["spots"]), 1)
+            self.assertIsNotNone(res["spots"][0]["status"])
+            mock_get_inputs.assert_not_called()
+            mock_bias.assert_not_called()
 
 
 if __name__ == "__main__":

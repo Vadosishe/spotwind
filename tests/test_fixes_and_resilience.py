@@ -1044,5 +1044,75 @@ class TestFixesAndResilience(unittest.TestCase):
         self.assertEqual(saved[1]["target_time"], target_1200)
         self.assertEqual(saved[1]["wind_speed"], 7.5)
 
+    def test_vk_bot_run_recovers_from_transient_auth_failure(self):
+        """Verifies run_vk_bot retries auth/DNS failures with backoff instead of exiting thread."""
+        from services import vk_bot
+
+        mock_session = MagicMock()
+        mock_api = MagicMock()
+        # First groups.getById raises transient DNS error; second succeeds and finishes empty LongPoll
+        mock_api.groups.getById.side_effect = [
+            ConnectionError("Temporary failure in name resolution"),
+            [{"id": 241288987, "name": "SpotChecker"}],
+        ]
+        mock_session.get_api.return_value = mock_api
+        mock_lp = MagicMock()
+        mock_lp.listen.return_value = []
+
+        with patch.object(vk_bot, "VK_GROUP_TOKEN", "dummy_token"), \
+             patch("services.vk_bot.vk_api.VkApi", return_value=mock_session), \
+             patch("services.vk_bot.VkBotLongPoll", return_value=mock_lp), \
+             patch("services.vk_bot.VkUpload", return_value=MagicMock()), \
+             patch("services.vk_bot.time.sleep") as mock_sleep:
+            vk_bot.run_vk_bot(_max_iterations=2)
+
+        self.assertEqual(mock_api.groups.getById.call_count, 2)
+        mock_sleep.assert_called_once_with(5)
+        mock_lp.listen.assert_called_once()
+
+    def test_cron_triggers_use_moscow_timezone(self):
+        """Verifies all CronTrigger scheduler jobs in app.py explicitly use Europe/Moscow."""
+        from app import app, scheduler
+        with patch("app.run_initial_sync"):
+            with TestClient(app):
+                for jid in ("water_level_poll", "evening_alert", "db_purge", "model_accuracy_calc"):
+                    job = scheduler.get_job(jid)
+                    self.assertIsNotNone(job, f"Missing job {jid}")
+                    self.assertEqual(str(job.trigger.timezone), "Europe/Moscow")
+
+    def test_purge_old_data_prunes_ice_inputs_and_alert_log_and_user_settings_crud(self):
+        """Verifies purge_old_data prunes old ice_inputs & alert_log and user_settings CRUD preserves partial updates."""
+        from db import get_connection, purge_old_data, save_ice_inputs, get_user_settings, upsert_user_settings
+
+        conn = get_connection()
+        old_ts = int(time.time()) - 90 * 86400
+        fresh_ts = int(time.time()) - 5 * 86400
+        conn.execute("INSERT INTO alert_log (spot_id, kind, sent_at, key) VALUES (?, ?, ?, ?)", ("polyana", "old_test", old_ts, "2026-01-01"))
+        conn.execute("INSERT INTO alert_log (spot_id, kind, sent_at, key) VALUES (?, ?, ?, ?)", ("polyana", "fresh_test", fresh_ts, "2026-11-30"))
+        conn.commit()
+        conn.close()
+
+        save_ice_inputs("polyana", "ecmwf_ifs025", [
+            {"time": "2020-01-01T00:00", "t_air": -5.0, "wind": 3.0, "cloud": 50.0, "sw": 0.0, "snowfall_cm": 0.0, "rain_mm": 0.0},
+        ])
+        purge_old_data(days_ice_inputs=150, days_alerts=60)
+
+        conn = get_connection()
+        old_ice = conn.execute("SELECT COUNT(*) FROM ice_inputs WHERE spot_id='polyana' AND time='2020-01-01T00:00'").fetchone()[0]
+        old_alert = conn.execute("SELECT COUNT(*) FROM alert_log WHERE kind='old_test'").fetchone()[0]
+        fresh_alert = conn.execute("SELECT COUNT(*) FROM alert_log WHERE kind='fresh_test'").fetchone()[0]
+        conn.execute("DELETE FROM alert_log WHERE kind='fresh_test'")
+        conn.commit()
+        conn.close()
+        self.assertEqual(old_ice, 0)
+        self.assertEqual(old_alert, 0)
+        self.assertEqual(fresh_alert, 1)
+
+        upsert_user_settings(990011, default_spot_id="myaksa")
+        upsert_user_settings(990011, default_weight_kg=88.5)
+        st = get_user_settings(990011)
+        self.assertEqual(st["default_spot_id"], "myaksa")
+        self.assertEqual(st["default_weight_kg"], 88.5)
+
 if __name__ == "__main__":
     unittest.main()

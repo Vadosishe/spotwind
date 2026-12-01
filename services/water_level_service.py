@@ -13,10 +13,20 @@ from config import get_msk_now
 
 logger = logging.getLogger("water_level_service")
 
-# Russian month mapping for dates like "08 октября 2026"
+# Russian month mapping for full genitive names and AllRivers 3-letter abbreviations
 RUSSIAN_MONTHS = {
-    "января": 1, "февраля": 2, "марта": 3, "апреля": 4, "мая": 5, "июня": 6,
-    "июля": 7, "августа": 8, "сентября": 9, "октября": 10, "ноября": 11, "декабря": 12
+    "января": 1, "янв": 1,
+    "февраля": 2, "фев": 2,
+    "марта": 3, "мар": 3,
+    "апреля": 4, "апр": 4,
+    "мая": 5, "май": 5,
+    "июня": 6, "июн": 6,
+    "июля": 7, "июл": 7,
+    "августа": 8, "авг": 8,
+    "сентября": 9, "сен": 9,
+    "октября": 10, "окт": 10,
+    "ноября": 11, "ноя": 11,
+    "декабря": 12, "дек": 12,
 }
 
 # Hydrological benchmarks for Rybinsk Reservoir
@@ -26,9 +36,26 @@ FPU_RYBINSK_M = 104.00  # Surcharge pool level (Форсированный по�
 
 ALLRIVERS_URL = "https://allrivers.info/gauge/sheksna_cherepovec"
 
+
+def _parse_ru_date_str(text: str, today: datetime.date) -> Optional[str]:
+    for m_date in re.finditer(r'(\d{1,2})\s+([а-яА-ЯёЁ]{3,10})\s+(\d{4})', text):
+        d, mon_name, y = m_date.groups()
+        mon_num = RUSSIAN_MONTHS.get(mon_name.lower())
+        if mon_num:
+            try:
+                d_parsed = datetime.date(int(y), mon_num, int(d))
+                if d_parsed <= today:
+                    return d_parsed.isoformat()
+                logger.warning(f"Rejecting future measurement date: {d_parsed}")
+            except ValueError:
+                pass
+    return None
+
+
 def parse_water_level_html(html: str) -> Optional[Dict[str, Any]]:
     """
-    Parses water level measurement and measurement date strictly from the measurement block.
+    Parses water level measurement and measurement date from AllRivers HTML.
+    Supports both modern `gauge-metrics` markup and legacy `class="param"` blocks.
     Enforces sanity bounds: 9600 <= level_cm <= 10450, date <= today.
     """
     if not html:
@@ -39,55 +66,69 @@ def parse_water_level_html(html: str) -> Optional[Dict[str, Any]]:
     date_str = None
     today = get_msk_now().date()
 
-    param_blocks = html.split('class="param"')
-    if len(param_blocks) > 1:
-        # Search for level and measurement date within the param blocks
-        for part in param_blocks[1:4]:
-            clean_part = re.sub(r'<[^>]+>', ' ', part[:600])
-            clean_part = " ".join(clean_part.split())
+    # 1. Modern AllRivers markup: <div class="gauge-metrics"> ... <strong>10046 <small>см</small></strong>
+    if "gauge-metric" in html:
+        gm_idx = html.find("gauge-metric")
+        gm_block = html[max(0, gm_idx - 800):gm_idx + 1800]
+        clean_gm = " ".join(re.sub(r'<[^>]+>', ' ', gm_block).split())
+        m_lvl = re.search(r'(\d{4,5})\s*(?:см|cm)(?=\s|$|\(|[,.;])', clean_gm)
+        if m_lvl:
+            candidate_lvl = int(m_lvl.group(1))
+            if 9600 <= candidate_lvl <= 10450:
+                level_cm = candidate_lvl
+            else:
+                logger.warning(f"Abnormal water level candidate rejected: {candidate_lvl} cm (valid: 9600-10450 cm)")
 
-            if level_cm is None:
-                m_lvl = re.search(r'(\d{4,5})\s*(?:см|cm)(?=\s|$|\(|[,.;])\s*(?:\(([-+]?\d+)\))?', clean_part)
-                if m_lvl:
-                    candidate_lvl = int(m_lvl.group(1))
-                    if 9600 <= candidate_lvl <= 10450:
-                        level_cm = candidate_lvl
-                        if m_lvl.group(2):
-                            delta_24h_cm = int(m_lvl.group(2))
-                    else:
-                        logger.warning(f"Abnormal water level candidate rejected: {candidate_lvl} cm (valid: 9600-10450 cm)")
+        if level_cm is not None:
+            m_delta = re.search(r'gauge-metric__change[^>]*>(.*?)</span>', gm_block, re.DOTALL | re.IGNORECASE)
+            if m_delta:
+                delta_clean = " ".join(re.sub(r'<[^>]+>', ' ', m_delta.group(1)).split()).replace("−", "-")
+                m_dval = re.search(r'([+-]?\d+)\s*(?:см|cm)', delta_clean)
+                if m_dval:
+                    delta_24h_cm = int(m_dval.group(1))
+                elif "без изменен" in delta_clean.lower():
+                    delta_24h_cm = 0
 
-            if date_str is None:
-                m_date = re.search(r'(\d{1,2})\s*([а-яА-ЯёЁ]+)\s*(\d{4})', clean_part)
-                if m_date:
-                    d, mon_name, y = m_date.groups()
-                    mon_num = RUSSIAN_MONTHS.get(mon_name.lower())
-                    if mon_num:
-                        try:
-                            d_parsed = datetime.date(int(y), mon_num, int(d))
-                            if d_parsed <= today:
-                                date_str = d_parsed.isoformat()
-                            else:
-                                logger.warning(f"Rejecting future measurement date: {d_parsed}")
-                        except ValueError:
-                            pass
+        # Prefer <time datetime="YYYY-MM-DD..."> immediately preceding gauge-metrics
+        header_raw = html[max(0, gm_idx - 1200):gm_idx + 200]
+        m_iso = re.search(r'<time[^>]+datetime=["\'](\d{4}-\d{2}-\d{2})', header_raw)
+        if m_iso:
+            try:
+                d_parsed = datetime.date.fromisoformat(m_iso.group(1))
+                if d_parsed <= today:
+                    date_str = d_parsed.isoformat()
+                else:
+                    logger.warning(f"Rejecting future measurement date: {d_parsed}")
+            except ValueError:
+                pass
+        if not date_str:
+            header_clean = " ".join(re.sub(r'<[^>]+>', ' ', header_raw).split())
+            date_str = _parse_ru_date_str(header_clean, today)
 
-    # If date was not directly inside param block, search in the nearby header preceding first param
-    if level_cm and not date_str and len(param_blocks) > 0:
-        header_context = re.sub(r'<[^>]+>', ' ', param_blocks[0][-800:])
-        m_date = re.search(r'(\d{1,2})\s*([а-яА-ЯёЁ]+)\s*(\d{4})', header_context)
-        if m_date:
-            d, mon_name, y = m_date.groups()
-            mon_num = RUSSIAN_MONTHS.get(mon_name.lower())
-            if mon_num:
-                try:
-                    d_parsed = datetime.date(int(y), mon_num, int(d))
-                    if d_parsed <= today:
-                        date_str = d_parsed.isoformat()
-                    else:
-                        logger.warning(f"Rejecting future measurement date: {d_parsed}")
-                except ValueError:
-                    pass
+    # 2. Legacy AllRivers markup fallback: class="param" blocks
+    if level_cm is None:
+        param_blocks = html.split('class="param"')
+        if len(param_blocks) > 1:
+            for part in param_blocks[1:4]:
+                clean_part = " ".join(re.sub(r'<[^>]+>', ' ', part[:600]).split())
+
+                if level_cm is None:
+                    m_lvl = re.search(r'(\d{4,5})\s*(?:см|cm)(?=\s|$|\(|[,.;])\s*(?:\(([-+]?\d+)\))?', clean_part)
+                    if m_lvl:
+                        candidate_lvl = int(m_lvl.group(1))
+                        if 9600 <= candidate_lvl <= 10450:
+                            level_cm = candidate_lvl
+                            if m_lvl.group(2):
+                                delta_24h_cm = int(m_lvl.group(2))
+                        else:
+                            logger.warning(f"Abnormal water level candidate rejected: {candidate_lvl} cm (valid: 9600-10450 cm)")
+
+                if date_str is None:
+                    date_str = _parse_ru_date_str(clean_part, today)
+
+        if level_cm and not date_str and len(param_blocks) > 0:
+            header_context = " ".join(re.sub(r'<[^>]+>', ' ', param_blocks[0][-800:]).split())
+            date_str = _parse_ru_date_str(header_context, today)
 
     if not level_cm or not (9600 <= level_cm <= 10450):
         logger.warning(f"Water level parsing failed: level_cm={level_cm} out of 9600-10450 cm range")

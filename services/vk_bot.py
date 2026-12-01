@@ -1810,7 +1810,7 @@ def broadcast_alert(message: str, photo_bytes: Optional[bytes] = None, spot_id: 
     except Exception as err:
         logger.error(f"Broadcast error: {err}")
 
-def run_vk_bot():
+def run_vk_bot(_max_iterations: Optional[int] = None):
     if not VK_GROUP_TOKEN:
         logger.warning("=" * 60)
         logger.warning("[VK BOT] Токен группы ВКонтакте (VK_GROUP_TOKEN) не задан в .env!")
@@ -1819,33 +1819,44 @@ def run_vk_bot():
         return
 
     logger.info("Запуск VK Bots LongPoll...")
-    try:
-        vk_session = vk_api.VkApi(token=VK_GROUP_TOKEN)
-        vk = vk_session.get_api()
-        upload = VkUpload(vk_session)
+    backoff = 5
+    iterations = 0
+    while _max_iterations is None or iterations < _max_iterations:
+        iterations += 1
+        try:
+            vk_session = vk_api.VkApi(token=VK_GROUP_TOKEN)
+            vk = vk_session.get_api()
+            upload = VkUpload(vk_session)
 
-        # Get community ID dynamically
-        group_info = vk.groups.getById()
-        group_id = group_info[0]['id']
-        group_name = group_info[0].get('name', 'Community')
-        logger.info(f"VK Bot успешно авторизован в сообществе «{group_name}» (ID: {group_id})!")
+            # Get community ID dynamically
+            group_info = vk.groups.getById()
+            group_id = group_info[0]['id']
+            group_name = group_info[0].get('name', 'Community')
+            logger.info(f"VK Bot успешно авторизован в сообществе «{group_name}» (ID: {group_id})!")
 
-        bot_lp = VkBotLongPoll(vk_session, group_id)
-        logger.info("VK Bot LongPoll запущен! Слушаем входящие сообщения из ЛС и бесед...")
+            bot_lp = VkBotLongPoll(vk_session, group_id)
+            logger.info("VK Bot LongPoll запущен! Слушаем входящие сообщения из ЛС и бесед...")
+            backoff = 5
 
-        while True:
-            try:
-                for event in bot_lp.listen():
-                    if event.type == VkBotEventType.MESSAGE_NEW:
-                        try:
-                            handle_message(vk, upload, event)
-                        except Exception as err:
-                            logger.error(f"Error handling VK message: {err}", exc_info=True)
-            except Exception as loop_err:
-                logger.error(f"VK LongPoll reconnecting due to error: {loop_err}")
-                time.sleep(3)
-    except Exception as e:
-        logger.error(f"VK Bot crashed or failed to authenticate: {e}", exc_info=True)
+            while _max_iterations is None or iterations <= _max_iterations:
+                try:
+                    for event in bot_lp.listen():
+                        backoff = 5
+                        if event.type == VkBotEventType.MESSAGE_NEW:
+                            try:
+                                handle_message(vk, upload, event)
+                            except Exception as err:
+                                logger.error(f"Error handling VK message: {err}", exc_info=True)
+                    if _max_iterations is not None:
+                        break
+                except Exception as loop_err:
+                    logger.error(f"VK LongPoll reconnecting due to error: {loop_err}")
+                    time.sleep(3)
+                    break
+        except Exception as e:
+            logger.error(f"VK Bot connection/auth error (retry in {backoff}s): {e}", exc_info=True)
+            time.sleep(backoff)
+            backoff = min(60, backoff * 2)
 
 _VK_BOT_THREAD: Optional[threading.Thread] = None
 
