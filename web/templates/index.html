@@ -1333,6 +1333,48 @@
       }
     }
 
+    if (typeof Chart !== 'undefined' && Chart.Interaction && Chart.Interaction.modes && !Chart.Interaction.modes.timeNearest) {
+      Chart.Interaction.modes.timeNearest = function(chart, e, options) {
+        const pos = (typeof e.x === 'number' && typeof e.y === 'number')
+          ? e
+          : Chart.helpers.getRelativePosition(e, chart);
+        const ca = chart.chartArea;
+        if (!ca || pos.x < ca.left || pos.x > ca.right || pos.y < ca.top || pos.y > ca.bottom) {
+          return [];
+        }
+        const xScale = chart.scales && chart.scales.x;
+        if (!xScale) return [];
+        const targetMs = xScale.getValueForPixel(pos.x);
+        if (!Number.isFinite(targetMs)) return [];
+
+        const maxDiffMs = (options && options.maxDiffMs) || (45 * 60 * 1000);
+        const items = [];
+        for (let di = 0; di < chart.data.datasets.length; di++) {
+          if (!chart.isDatasetVisible(di)) continue;
+          const meta = chart.getDatasetMeta(di);
+          if (!meta || !meta.data || !meta.data.length) continue;
+
+          let bestIdx = -1;
+          let bestDiff = Infinity;
+          for (let j = 0; j < meta.data.length; j++) {
+            const parsed = (meta.controller && typeof meta.controller.getParsed === 'function')
+              ? meta.controller.getParsed(j)
+              : (meta._parsed ? meta._parsed[j] : null);
+            if (!parsed || parsed.x == null || parsed.y == null || Number.isNaN(parsed.y)) continue;
+            const diff = Math.abs(parsed.x - targetMs);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              bestIdx = j;
+            }
+          }
+          if (bestIdx !== -1 && bestDiff <= maxDiffMs) {
+            items.push({ element: meta.data[bestIdx], datasetIndex: di, index: bestIdx });
+          }
+        }
+        return items;
+      };
+    }
+
     function renderForecastChart(fcRows, histRows) {
       const ctx = document.getElementById('forecastChart').getContext('2d');
       if (forecastChartInstance) forecastChartInstance.destroy();
@@ -1473,7 +1515,7 @@
         options: {
           responsive: true,
           maintainAspectRatio: false,
-          interaction: { mode: 'index', intersect: false },
+          interaction: { mode: 'timeNearest', intersect: false },
           scales: {
             x: {
               type: 'time',
@@ -1509,6 +1551,20 @@
             legend: { display: false },
             tooltip: {
               callbacks: {
+                title: function(items) {
+                  if (!items || !items.length) return '';
+                  const preferred = items.find(it => it.dataset && it.dataset.label === 'Консенсус') || items[0];
+                  const ts = preferred && preferred.parsed ? preferred.parsed.x : null;
+                  if (!Number.isFinite(ts)) return '';
+                  return new Intl.DateTimeFormat('ru-RU', {
+                    timeZone: 'Europe/Moscow',
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit'
+                  }).format(new Date(ts)).replace(',', '') + ' МСК';
+                },
                 label: function(context) {
                   let label = context.dataset.label || '';
                   if (label) label += ': ';

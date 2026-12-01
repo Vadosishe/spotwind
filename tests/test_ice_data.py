@@ -350,8 +350,15 @@ class TestIceVkBotAndEvents(unittest.TestCase):
             'id="iceWaterChart"',
             '/api/spots/${spotId}/ice',
             DISCLAIMER_TEXT,
+            'Chart.Interaction.modes.timeNearest',
+            "mode: 'timeNearest'",
         ]:
             self.assertIn(token, html)
+
+        fc_start = html.index("function renderForecastChart")
+        fc_end = html.index("async function loadAccuracy")
+        fc_body = html[fc_start:fc_end]
+        self.assertNotIn("mode: 'index'", fc_body)
 
     def test_calibrate_ice_script_and_history_template(self):
         """Verifies Step 7: ice_history.json template exists and calibrate_spot recovers optimal depth_mixed_m."""
