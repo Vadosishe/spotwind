@@ -11,6 +11,10 @@ services:
       - STATION_POLL_INTERVAL=5
       - FORECAST_POLL_INTERVAL=60
       - VK_GROUP_TOKEN=${VK_GROUP_TOKEN:-}
+      - INTERNAL_PUSH_TOKEN=${INTERNAL_PUSH_TOKEN:-}
+      - ADMIN_PEER_IDS=${ADMIN_PEER_IDS:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-https://wind.cross-roads.pro}
     volumes:
       - ./wind_data.sqlite3:/app/wind_data.sqlite3
       - ./subscribed_chats.json:/app/subscribed_chats.json
+      - ./media:/app/media

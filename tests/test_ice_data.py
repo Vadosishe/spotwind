@@ -627,7 +627,15 @@ class TestIceVkBotAndEvents(unittest.TestCase):
         html = client.get("/").text
         self.assertNotIn("vk.com/id", html)
         self.assertNotIn("rep.peer_id", html)
+        self.assertNotIn("-top-[235px]", html)
+        self.assertIn("waterLevelModal", html)
+        self.assertIn("Метеостанция METAR", html)
         self.assertIn("'Райдер'", html)
+
+        help_html = client.get("/help").text
+        self.assertIn("Лёд и температура воды", help_html)
+        self.assertIn("Аэропорт Череповец (METAR ULWC)", help_html)
+        self.assertIn("/мой_спот", help_html)
 
     def test_i1_open_meteo_load_reduction_and_429_handling(self):
         """Verifies I1: past_days=92 only without >30d history, past_days=2 incrementally, 1s sleep, stop + warn on 429."""

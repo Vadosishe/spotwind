@@ -99,174 +99,206 @@
       </div>
     </div>
 
-    <!-- Section: Physical Station 1chip -->
+    <!-- Section: Physical Stations -->
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
       <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
-        <i class="fa-solid fa-tower-broadcast text-cyan-400"></i> Физические датчики на воде (1chip.ru)
+        <i class="fa-solid fa-tower-broadcast text-cyan-400"></i> Физические датчики и метеостанции (3 точки)
       </h2>
       <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
-        В систему интегрированы 2 автономные метеостанции на урезе воды, передающие реальные замеры каждые 5 минут:
+        В систему интегрированы 2 автономные метеостанции 1chip.ru на воде (замеры каждые 5 минут) и авиационная метеостанция аэропорта Череповец (METAR):
       </p>
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
         <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
           <div class="font-bold text-white text-sm flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> 📡 Поляна (Мякса) — ст. 1
+            <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span> 📡 Поляна · Городище (1chip 0340)
           </div>
-          <p class="text-slate-300">Северный берег Рыбинского вдхр. (Череповец). Высота мачты над урезом воды, чистый разгон южных и западных румбов.</p>
+          <p class="text-slate-300">Северный берег Рыбинского вдхр. (Череповец). Чистый разгон южных и западных румбов прямо на урезе воды.</p>
         </div>
         <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
           <div class="font-bold text-white text-sm flex items-center gap-1.5">
-            <span class="w-2 h-2 rounded-full bg-emerald-400"></span> 📡 Рыбинск (Переборы / Колокша) — ст. 2
+            <span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span> 📡 Рыбинск · Аквилон (1chip 0064)
           </div>
-          <p class="text-slate-300">Южный сектор Рыбинского вдхр. / Горьковское вдхр. (Ярославская обл.). Точный замер низового волжского ветра.</p>
+          <p class="text-slate-300">Южная часть Рыбинского водохранилища (Ярославская обл.). Контроль низового ветра (может уходить в офлайн).</p>
+        </div>
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
+          <div class="font-bold text-white text-sm flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span> ✈️ Аэропорт Череповец (METAR ULWC)
+          </div>
+          <p class="text-slate-300">Опорная наземная метеостанция (ветер, порывы, направление и температура воздуха), включая резерв румба.</p>
         </div>
       </div>
       <ul class="text-xs sm:text-sm text-slate-300 space-y-1.5 list-disc list-inside bg-slate-950/60 p-4 rounded-xl border border-slate-800/80">
         <li><b>Ветер (м/с):</b> скользящее среднее за 2–10 минут.</li>
         <li><b>Порывы:</b> пиковые всплески за интервал замера.</li>
-        <li><b>Флюгер:</b> точный угол направления ветра (градусы и румб).</li>
+        <li><b>Флюгер:</b> направление ветра (градусы и румб).</li>
         <li><b>Контроль свежести:</b> если станция молчит более 30 минут, замер помечается как архивный.</li>
       </ul>
     </div>
 
-    <!-- Section: 19 Water Spots -->
+    <!-- Section: Ice & Water -->
     <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
       <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
-        <i class="fa-solid fa-water text-sky-400"></i> Каталог 19 водных спотов региона
+        <i class="fa-solid fa-snowflake text-sky-300"></i> Лёд и температура воды (18 водных спотов)
+      </h2>
+      <p class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+        Физическая модель считает остывание воды, переход через +4 °C, ледостав и дальнейший рост/таяние льда по дифференциальной формуле Зубова с учётом снега и наледи (белый лёд) на основе 4 погодных моделей (ECMWF IFS, AIFS, ICON, GFS).
+      </p>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
+          <div class="font-bold text-white">Статусы ледовой обстановки:</div>
+          <div>• <span class="text-sky-300 font-semibold">🔵 Вода</span> — открытая вода, подбор гидрокостюма по <i>T</i><sub>w</sub>.</div>
+          <div>• <span class="text-rose-400 font-semibold">🔴 Тонкий лёд / Шуга</span> — меньше 7 см или промоины/течение; выход запрещён!</div>
+          <div>• <span class="text-amber-300 font-semibold">🟡 Первый лёд / Модель: держит</span> — 7–15 см или ≥15 см только по расчёту модели без подтверждения.</div>
+          <div>• <span class="text-emerald-400 font-semibold">🟢 Сноукайт</span> — присваивается <b>только</b> при свежем (≤3 дня, без оттепели &gt;6ч) замере ≥15 см с фото, либо при подтверждении от 2 разных райдеров за 48ч.</div>
+        </div>
+        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
+          <div class="font-bold text-white">Как внести свой замер в VK-боте:</div>
+          <div class="font-mono text-sky-300">/лед 15 поляна <span class="text-slate-400">(+фото для 🟢)</span></div>
+          <div class="font-mono text-sky-300">/лед 18 мякса белый 3 снег 4</div>
+          <div class="font-mono text-sky-300">/вода 2.5 поляна</div>
+          <div class="font-mono text-sky-300">/открыто · /забереги · /шуга &lt;спот&gt;</div>
+          <p class="text-[11px] text-amber-300/90 pt-1">⚠️ Толщина неоднородна: течения, устья, камыши, промоины. Модель — не замер. Проверяйте пешнёй, берите спасалки.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Section: 19 Spots -->
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+      <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
+        <i class="fa-solid fa-water text-sky-400"></i> Каталог 19 спотов региона
       </h2>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
         <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
-          <div class="font-bold text-white text-sm text-sky-400">🌊 Рыбинское водохранилище (Север / Череповец):</div>
-          <div>• <b>Поляна (Мякса)</b> 📡 — базовый спот (есть датчик 1chip!)</div>
-          <div>• <b>Костяевка</b> — широкий песчаный разгон под Ю, ЮЗ, З</div>
-          <div>• <b>Федорково</b> — плотный ровный ветер при ЮЮЗ, ЮЗ, З</div>
+          <div class="font-bold text-white text-sm text-sky-400">🌊 Череповец и Северная Рыбинка:</div>
+          <div>• <b>Поляна</b> 📡 — базовый спот, датчик 1chip (0340)</div>
           <div>• <b>Вичелово</b> — пляж, удобный песчаный заход</div>
-          <div>• <b>Городище</b> — каталка под западные направления</div>
-          <div>• <b>Рослятино</b> — открытая акватория водохранилища</div>
-          <div>• <b>Мякса (Дамба / Пляж)</b> — северные и северо-западные румбы</div>
+          <div>• <b>Городище</b> 📡 — датчик 1chip (0340), юго-западный и западный берег</div>
+          <div>• <b>Костяевка</b> — широкий разгон под Ю, ЮЗ, З</div>
+          <div>• <b>Мякса</b> — залив Рыбинского вдхр., СЗ и С румбы</div>
+          <div>• <b>Костинское / Рощино</b> — закрытая акватория залива</div>
+          <div>• <b>Шексна (городской пляж)</b>, <b>Шексна (вдхр)</b>, <b>Суда (устье)</b></div>
+          <div>• <b>Аэропорт Череповец</b> ✈️ — опорная станция METAR ULWC (суша)</div>
         </div>
 
         <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5">
-          <div class="font-bold text-white text-sm text-sky-400">⛵ Шексна, Белое и Кубенское:</div>
-          <div>• <b>Шексна Город / Лодочная</b> — городская акватория Шексны</div>
-          <div>• <b>Шексна Копань</b> — Шекснинское водохранилище</div>
-          <div>• <b>Торово</b> — река Шексна под Череповцом</div>
-          <div>• <b>Белозерск</b> — Белое озеро (огромная волна)</div>
-          <div>• <b>Липин Бор</b> — северный песчаный берег Белого озера</div>
-          <div>• <b>Кубенское (Пески / Новое)</b> — идеальный песок, мелководье</div>
-          <div>• <b>Кубенское (Коробово)</b> — южная часть Кубенского озера</div>
-        </div>
-
-        <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-1.5 sm:col-span-2">
-          <div class="font-bold text-white text-sm text-amber-400">📍 Ярославская область (Рыбинск & Волга):</div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
-            <div>• <b>Рыбинск (Переборы)</b> 📡 — станция 1chip, коса, открытая вода</div>
-            <div>• <b>Рыбинск (Каменники)</b> — мыс, отличный разгон под С, СЗ, З</div>
-            <div>• <b>Рыбинск (Колокша)</b> — широкая речная акватория Волги</div>
-            <div>• <b>Волга (Красный Профинтерн)</b> — живописная Волга под Ярославлем</div>
-            <div>• <b>Волга (Диево-Городище)</b> — коса на слиянии Волги и Шиголости</div>
-          </div>
+          <div class="font-bold text-white text-sm text-amber-400">⛵ Ярославль, Волга &amp; Южная Рыбинка:</div>
+          <div>• <b>Рыбинск (Аквилон)</b> 📡 — станция 1chip (0064), коса</div>
+          <div>• <b>Федорково</b> — плотный ровный ветер Рыбинки</div>
+          <div>• <b>Бухта Коприно</b> — Ярославское взморье</div>
+          <div>• <b>Прусово (Волга)</b> — волжская акватория</div>
+          <div>• <b>оз. Великое / Яхробол</b> — мелководное озеро</div>
+          <div class="font-bold text-white text-sm text-sky-400 pt-2">🏞 Крупные озёра региона:</div>
+          <div>• <b>Кубенское озеро (Новое / Пески)</b></div>
+          <div>• <b>Плещеево озеро (Переславль)</b></div>
+          <div>• <b>Белое озеро (Белозерск)</b></div>
+          <div>• <b>Онежское озеро (Андома)</b></div>
         </div>
       </div>
     </div>
 
     <!-- Section: VK Bot Slash Commands -->
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 shadow-sm">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 space-y-4 shadow-sm">
       <h2 class="text-lg sm:text-xl font-bold text-white flex items-center gap-2.5">
         <i class="fa-brands fa-vk text-sky-400"></i> Команды VK-бота (@club241288987)
       </h2>
       <p class="text-xs text-slate-300">
-        Бот оптимизирован для совместного использования: в беседах райдеров он соблюдает строгий <b>антиспам-режим</b> (не засоряет чат клавиатурами и не реагирует на обычные сообщения), а в личных сообщениях доступно интерактивное меню с кнопками и настройкой алертов.
+        В общих беседах бот не засоряет чат клавиатурами и отвечает только на слэш-команды, а в личных сообщениях доступны компактное меню с кнопками, выбор своего спота и подписки.
       </p>
 
       <div class="overflow-x-auto rounded-xl border border-slate-800">
-        <table class="w-full text-left text-xs text-slate-300">
+        <table class="min-w-[600px] w-full text-left text-xs text-slate-300">
           <thead class="bg-slate-950 text-slate-400 uppercase text-[11px] border-b border-slate-800">
             <tr>
-              <th class="py-2.5 px-3">Команда</th>
-              <th class="py-2.5 px-3">Где работает</th>
+              <th class="py-2.5 px-3 whitespace-nowrap">Команда</th>
+              <th class="py-2.5 px-3 whitespace-nowrap">Где</th>
               <th class="py-2.5 px-3">Что делает</th>
-              <th class="py-2.5 px-3">Пример</th>
+              <th class="py-2.5 px-3 whitespace-nowrap">Пример</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800/60 bg-slate-950/40 font-mono text-[11px]">
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/ветер [спот]</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Ветер с датчика 1chip + 4 модели + кнопка Яндекс.Карт</td>
-              <td class="py-2.5 px-3 text-slate-400">/ветер поляна</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/ветер [спот]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Ветер с датчика + 4 модели + кнопки прогноза и льда</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/ветер поляна</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/прогноз [спот]</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/прогноз [спот]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
               <td class="py-2.5 px-3 font-sans text-slate-200">График Retina + консенсус Красного и Синего Windy</td>
-              <td class="py-2.5 px-3 text-slate-400">/прогноз федорково</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/прогноз федорково</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/датчик [спот]</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Детальный график датчика 1chip (поляна / рыбинск) за 14-24 ч</td>
-              <td class="py-2.5 px-3 text-slate-400">/датчик поляна 24</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/датчик [спот]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Детальный график станции 1chip/METAR за 14–24 ч</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/датчик поляна 24</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/все</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Экспресс-сводка по 4 главным спотам (Поляна, Костяевка, Мякса, Шексна)</td>
-              <td class="py-2.5 px-3 text-slate-400">/все</td>
+              <td class="py-2.5 px-3 font-bold text-cyan-300 whitespace-nowrap">/лед [спот / см]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Сводка льда и Т воды, детальный график или приём замера</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/лед 15 поляна</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/споты</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Каталог 19 спотов с прямыми ссылками на Яндекс.Карты и кнопками</td>
-              <td class="py-2.5 px-3 text-slate-400">/споты</td>
+              <td class="py-2.5 px-3 font-bold text-cyan-300 whitespace-nowrap">/вода &lt;°C&gt; [спот]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Внести замер температуры воды (без цифр — уровень ГЭС)</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/вода 2.5 мякса</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/сравнить</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Рейтинг спотов региона и ТОП-5 лучших для катания прямо сейчас</td>
-              <td class="py-2.5 px-3 text-slate-400">/сравнить</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/уровень</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Уровень Рыбинского водохранилища (НПУ и динамика)</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/уровень</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/сводка</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Главный вердикт дня: статус каталки, катабельное окно, снаряга</td>
-              <td class="py-2.5 px-3 text-slate-400">/сводка</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/сравнить</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">ТОП-5 водных спотов сейчас по ветру и берегу</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/сравнить</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/радар</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Ссылка на доплеровский радар ДМРЛ Гидрометцентра + тучи</td>
-              <td class="py-2.5 px-3 text-slate-400">/радар</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/сводка</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Главный вердикт дня: статус каталки, окно, снаряга</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/сводка</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/снаряга [вес]</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Расчет площади кайта, винга и паруса под ваш вес (кг)</td>
-              <td class="py-2.5 px-3 text-slate-400">/снаряга 85</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/точность [спот]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Рейтинг точности 4 моделей против датчика за 3 дня</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/точность поляна</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-sky-400">/помощь</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Справка по командам (в беседах краткая, в ЛС подробная)</td>
-              <td class="py-2.5 px-3 text-slate-400">/помощь</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/снаряга [вес] [спот]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Расчёт площади кайта, винга и паруса под ваш вес</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/снаряга 85 мякса</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-amber-400">/подписка [спот] [порог]</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 Только ЛС</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Пошаговый мастер или быстрая настройка личных алертов о ветре</td>
-              <td class="py-2.5 px-3 text-slate-400">/подписка поляна 7</td>
+              <td class="py-2.5 px-3 font-bold text-sky-400 whitespace-nowrap">/споты · /радар</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-sans text-[10px]">🌐 Везде</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Каталог спотов и ссылки на радар ДМРЛ Гидрометцентра</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/радар</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-amber-400">/моя_подписка</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 Только ЛС</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Просмотр списка ваших активных спотов и порогов ветра</td>
-              <td class="py-2.5 px-3 text-slate-400">/моя_подписка</td>
+              <td class="py-2.5 px-3 font-bold text-amber-400 whitespace-nowrap">/мой_спот · /вес</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 ЛС</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Задать свой спот и вес по умолчанию для быстрых команд</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/мой_спот мякса</td>
             </tr>
             <tr>
-              <td class="py-2.5 px-3 font-bold text-amber-400">/отписка [спот]</td>
-              <td class="py-2.5 px-3"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 Только ЛС</span></td>
-              <td class="py-2.5 px-3 font-sans text-slate-200">Удаление персональных подписок (одного спота или всех)</td>
-              <td class="py-2.5 px-3 text-slate-400">/отписка поляна</td>
+              <td class="py-2.5 px-3 font-bold text-amber-400 whitespace-nowrap">/подписка [спот] [порог]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 ЛС</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Настройка личных оповещений о ветре (мастер или командой)</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/подписка поляна 7</td>
+            </tr>
+            <tr>
+              <td class="py-2.5 px-3 font-bold text-amber-400 whitespace-nowrap">/отписка [спот]</td>
+              <td class="py-2.5 px-3 whitespace-nowrap"><span class="px-1.5 py-0.5 rounded bg-amber-950 text-amber-400 border border-amber-800 font-sans text-[10px]">💬 ЛС</span></td>
+              <td class="py-2.5 px-3 font-sans text-slate-200">Удаление одного спота из подписок или отключение всех</td>
+              <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">/отписка поляна</td>
             </tr>
           </tbody>
         </table>
