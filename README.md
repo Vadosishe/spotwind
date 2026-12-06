@@ -1,68 +1,62 @@
-# SpotWind · Мониторинг и прогноз ветра для Вологодской области
+# SpotWind — Real-Time Wind & Ice Forecasting Service
 
-Сервис для кайтеров, вингеров и яхтсменов:
-1. **Сравнение 3 моделей прогноза ветра (ECMWF, ICON, GFS)** с выявлением расхождений, определением резких спадов ветра (затишья) и сдвигов направления.
-2. **Безопасный сборщик данных с метеостанций 1chip** через внутренний JSON-эндпоинт без спама и блокировок (опрос каждые 5 минут, хранение истории).
-3. **Разбор прошедшей каталки (Анализ дня)**: график фактического ветра (мин, средний, порывы) каждые 5 минут за последние 24–48 часов.
-4. **Рейтинг точности моделей ("Кто врёт?")**: объективное сравнение прогнозов каждой модели с реальными показаниями датчика на споте (MAE, Bias).
-5. **Бот ВКонтакте**: поддержка команд `/поляна`, `/каталка`, `/кто_врет`, `/споты` с отправкой картинок графиков прямо в чат.
-6. **Веб-дашборд**: адаптивный интерфейс для смартфонов и ПК (Chart.js + Tailwind).
+**Live Demo:** [wind.cross-roads.pro](https://wind.cross-roads.pro/)
+
+Production service for kitesurfers, wingfoilers, and sailors in the Vologda Region (Rybinsk Reservoir & nearby lakes). Built with **FastAPI**, **APScheduler**, **SQLite**, **Matplotlib / NumPy**, and **VK Bot API**.
 
 ---
 
-## 📍 Настроенные споты (Череповец и Вологодская область)
-- **Поляна (Рыбинское вдхр., Череповец)** · `59.054555, 37.831272` (датчик 1chip `0340`)
-- **Вичелово (Рыбинское вдхр., Череповец)** · `59.0792, 37.9548` (датчик 1chip `0340`)
-- **Городище (Рыбинское вдхр., Череповецкий р-н)** · `59.0880, 38.0040` (датчик 1chip `0340`)
-- **Костяевка (Рыбинское вдхр.)** · `58.9856, 38.0836` (датчик 1chip `0340`)
-- **Мякса (Рыбинское вдхр., восточный берег)** · `58.876619, 38.199120` (датчик 1chip `0005`)
-- **Костинское / Рощино (Рыбинское вдхр.)** · `59.0965, 37.9020` (датчик 1chip `0340`)
-- **Шексна — городской пляж (река Шексна, Череповец)** · `59.1085, 37.9260` (датчик 1chip `0340`)
-- **Шексна — водохранилище (пгт Шексна)** · `59.2080, 38.5150`
-- **Суда — устье реки (Большой Двор)** · `59.1450, 37.5450`
-- **Кубенское озеро (Пески / Коробово)** · `59.4500, 39.4800`
-- **Белое озеро (Белозерск)** · `60.0330, 37.7830`
-- **Онежское озеро (Вытегра)** · `61.0000, 36.4500`
+## Architecture & Core Features
+
+- **Multi-Model Forecast Comparison (`ECMWF`, `ICON`, `GFS`):** Polls weather forecasts every 60 minutes, highlights inter-model divergence, sharp wind drops (lulls), and direction shifts.
+- **Automated Forecast Verification (`MAE` & `Bias`):** Evaluates forecast accuracy against real telemetry from local weather stations (`station_collector.py` polling every 5 minutes).
+- **Physics-Based Ice Growth & Water Level Engine (`ICE_SPEC.md`):** Ensemble seasonal ice-thickness calculation using the differential Zubov growth model across weather models with crowd-sourced VK report assimilation, outlier filtering, and photo archiving.
+- **Health & Degradation Monitoring (`/health`):** Tracks station freshness, forecast staleness, and VK bot loop health, returning structured HTTP 200 degraded or 503 states.
+- **VK Community Bot & Chart Rendering:** Supports commands (`/поляна`, `/каталка`, `/кто_врет`, `/споты`, ice reports) and sends dynamically generated Matplotlib forecast & telemetry PNG charts directly into chats.
+- **Persistence & Automated Retention Backups:** SQLite storage with thread-safe connection handling, indexed queries, and scheduled retention backups (`scripts/backup_db.py`, `scripts/backup_db.sh`).
+- **Automated Test Suite (`pytest`):** Isolated test database fixtures and mocked external HTTP/API integrations covering endpoints, resilience, ice physics, water levels, and VK bot formatting.
 
 ---
 
-## 🚀 Быстрый запуск
+## Quick Start
 
-### 1. Установка зависимостей
+### Local Setup
+
 ```bash
 pip install -r requirements.txt
-```
-
-### 2. Запуск сервера
-```bash
+cp .env.example .env
+# Edit .env (optional: set VK_GROUP_TOKEN, INTERNAL_PUSH_TOKEN, ADMIN_PEER_IDS)
 python main.py
 ```
-После запуска откройте в браузере: **`http://localhost:8000`**
+
+Open `http://localhost:8000` in your browser.
+
+### Docker Compose
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+### Running Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
 
 ---
 
-## 🤖 Настройка бота ВКонтакте
-1. В вашей группе ВК перейдите в: **Управление** → **Работа с API** → **Ключи доступа** → **Создать токен** (отметьте доступ к сообщениям).
-2. Включите **Сообщения сообщества** (*Управление → Сообщения → Включены*).
-3. Включите **Long Poll API** (*Управление → Работа с API → Long Poll API → Включено*, версия API 5.199, отметьте галочку *Входящие сообщения*).
-4. Создайте файл `.env` в корне проекта (скопировав `.env.example`) и вставьте полученный токен:
-   ```env
-   VK_GROUP_TOKEN=vk1.a.your_token_here
-   ```
-5. Перезапустите `python main.py`. Бот автоматически начнет отвечать в сообщениях группы.
+## Русская версия
 
-### Команды бота:
-- `/поляна` (или `/ветер`) — текущий ветер с датчика + прогноз и картинка графика на 48 часов
-- `/каталка` (или `/история`) — график фактического ветра за последние 24 часа для разбора каталки
-- `/кто_врет` — рейтинг точности моделей (ECMWF vs ICON vs GFS) по показаниям датчика
-- `/споты` — список всех доступных спотов
+**Прод-демо:** [wind.cross-roads.pro](https://wind.cross-roads.pro/)
 
----
+Сервис мониторинга ветра, уровня воды и ледовой обстановки для кайтеров, вингеров и яхтсменов (Рыбинское вдхр. и озёра Вологодской области).
 
-## 💡 Как была решена проблема с баном 1chip
-Предыдущий прототип парсил HTML-страницу сайта `1chip.ru/wind0.html`, из-за чего создавал лишнюю нагрузку и был заблокирован.  
-В этом сервисе мы используем прямой легковесный JSON-интерфейс:
-```
-https://1chip.ru/get_data_1chip_v002.php?id={STATION_ID}&last_timestamp={LAST_TIMESTAMP}
-```
-Благодаря параметру `last_timestamp` сервер скачивает **только новые замеры**, не гоняет мегабайты трафика и опрашивает станцию раз в 5 минут, что гарантирует защиту от блокировок.
+### Основные возможности
+
+1. **Сравнение 3 моделей прогноза (`ECMWF`, `ICON`, `GFS`)**: опрос каждые 60 минут, выявление расхождений моделей, резких спадов ветра и сдвигов направления.
+2. **Оценка точности моделей (`MAE`, `Bias`)**: объективное сравнение прогнозов с реальными показаниями метеостанций (опрос каждые 5 минут).
+3. **Физическая модель льда (`ICE_SPEC.md`)**: ансамблевый расчёт толщины льда по дифференциальной формуле Зубова с ассимиляцией пользовательских замеров из ВК-бота и фильтрацией выбросов.
+4. **Бот ВКонтакте и графики**: генерация PNG-графиков фактического ветра и прогнозов через `Matplotlib` и отправка по командам `/поляна`, `/каталка`, `/кто_врет`, `/споты`.
+5. **Мониторинг `/health`, бэкапы SQLite и тесты `pytest`**: контроль свежести данных, ротация резервных копий и автотесты с изоляцией БД и моками сетевых вызовов.
